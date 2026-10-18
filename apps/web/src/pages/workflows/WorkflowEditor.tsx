@@ -572,6 +572,9 @@ function WebhookBox({ wfId, nodeId, saved, hasToken, onSaved }: { wfId: string; 
   const toast = useToast();
   const [token, setToken] = useState<string | null>(null);
   const url = `${location.origin}/api/v1/hooks/${wfId}/${nodeId}`;
+  // Porta pubblica «solo webhook» (D-045): indirizzo da internet e impronta del certificato da fissare
+  const pub = useQuery({ queryKey: ['hooks-info'], queryFn: () => api<{ enabled: boolean; publicUrl: string | null; fingerprint: string | null }>('/workflows/hooks-info'), staleTime: 60_000 });
+  const publicUrl = pub.data?.enabled && pub.data.publicUrl ? `${pub.data.publicUrl}/api/v1/hooks/${wfId}/${nodeId}` : null;
   const gen = useMutation({
     mutationFn: () => api<{ token: string }>(`/workflows/${wfId}/nodes/${nodeId}/token`, { method: 'POST' }),
     onSuccess: (r) => {
@@ -589,16 +592,29 @@ function WebhookBox({ wfId, nodeId, saved, hasToken, onSaved }: { wfId: string; 
         <p className="text-muted">Salva il flusso per ottenere l’indirizzo e il token.</p>
       ) : (
         <>
-          <CopyLine text={url} label="Copia l’indirizzo" />
+          <div className="text-muted">Dalla rete locale o dalla VPN:</div>
+          <CopyLine text={url} label="Copia l’indirizzo della rete locale" />
+          {publicUrl && (
+            <>
+              <div className="text-muted">Da internet (porta «solo webhook»):</div>
+              <CopyLine text={publicUrl} label="Copia l’indirizzo pubblico" />
+              {pub.data?.fingerprint && (
+                <>
+                  <div className="text-muted">Impronta SHA-256 del certificato, da fissare in chi chiama:</div>
+                  <CopyLine text={pub.data.fingerprint} label="Copia l’impronta del certificato" />
+                </>
+              )}
+            </>
+          )}
           <p className="text-muted">
-            Metodo POST o PUT, corpo JSON, intestazione <code className="font-mono">Authorization: Bearer &lt;token&gt;</code>. Raggiungibile dalla rete locale o dalla VPN; il certificato è quello di GIGI OS (autofirmato).
+            Metodo POST o PUT, corpo JSON, intestazione <code className="font-mono">Authorization: Bearer &lt;token&gt;</code>. Certificati autofirmati: chi chiama deve fidarsi del certificato (per le prove <code className="font-mono">curl -k</code>).
           </p>
           {token ? (
             <div className="space-y-1.5 rounded-lg border border-warn/40 bg-warn-soft p-2">
               <p className="font-medium text-warn">Copialo adesso: non verrà più mostrato.</p>
               <CopyLine text={token} label="Copia il token" />
               <CopyLine
-                text={`curl -k -X POST '${url}' -H 'Authorization: Bearer ${token}' -H 'Content-Type: application/json' -d '{"status":"confermato","title":"Dune","year":2021,"date":"2026-11-20"}'`}
+                text={`curl -k -X POST '${publicUrl ?? url}' -H 'Authorization: Bearer ${token}' -H 'Content-Type: application/json' -d '{"event":"film.confirmed","id":"prova-1","status":"confermato","title":"Dune","year":2021,"date":"2026-11-20"}'`}
                 label="Copia il comando di prova"
               />
             </div>

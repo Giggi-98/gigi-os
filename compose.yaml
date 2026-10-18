@@ -82,6 +82,13 @@ services:
       GIGI_MASTER_KEY_FILE: /secrets/master.key
       GIGI_TLS_CERT: /secrets/tls.crt
       GIGI_TLS_KEY: /secrets/tls.key
+      # Porta pubblica «solo webhook» dei flussi (D-045): vuota = spenta
+      GIGI_HOOKS_PORT: ${GIGI_HOOKS_PORT:-}
+      GIGI_HOOKS_HOST: ${GIGI_HOOKS_HOST:-}
+      GIGI_HOOKS_PUBLIC_URL: ${GIGI_HOOKS_PUBLIC_URL:-}
+      GIGI_HOOKS_ALLOW: ${GIGI_HOOKS_ALLOW:-}
+      GIGI_HOOKS_CERT: /secrets/hooks.crt
+      GIGI_HOOKS_KEY: /secrets/hooks.key
       NODE_EXTRA_CA_CERTS: /secrets/tls.crt
       # Vuoto = 127.0.0.1 più la rete LAN dell'IP in GIGI_BIND (ricavata dall'interfaccia)
       GIGI_ALLOWED_TARGETS: ${GIGI_ALLOWED_TARGETS:-}

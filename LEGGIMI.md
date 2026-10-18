@@ -146,6 +146,16 @@ Automazioni → **Flussi**: ogni flusso è un insieme di blocchi collegati. Si p
 
 **Webhook in entrata.** Ogni blocco webhook ha il suo indirizzo `https://<GIGI_BIND>:8470/api/v1/hooks/<flusso>/<blocco>` e un token generato da GIGI OS, mostrato una sola volta (nel database ne resta solo l’impronta). Il chiamante manda `POST` o `PUT` con corpo JSON e `Authorization: Bearer <token>`; il token nell’indirizzo non vale. Risponde `202`. Il webhook è raggiungibile solo dalla rete locale o dalla VPN, perché GIGI OS ascolta solo lì. Il certificato è autofirmato: chi chiama deve fidarsi di `secrets/tls.crt` (o, per le prove, usare `curl -k`). Anche a flusso spento l’ultimo evento ricevuto viene salvato e mostrato nell’editor, con i campi pronti da copiare: così le espressioni si scrivono sul formato vero del servizio esterno. Le chiamate dal browser (CORS) non sono supportate: deve chiamare il server del servizio.
 
+**Webhook da internet (porta «solo webhook»).** Per un servizio che sta su internet (es. Borollo) GIGI OS apre, se configurato, una seconda porta HTTPS che risponde **solo** a `POST`/`PUT /api/v1/hooks/<flusso>/<blocco>`: niente pannello, niente login, niente file; tutto il resto è 404. Il pannello resta sulla LAN (8470).
+
+1. Nel `.env`: `GIGI_HOOKS_PORT=8471`, `GIGI_HOOKS_HOST=<nome pubblico>` (es. il DNS dinamico), `GIGI_HOOKS_PUBLIC_URL=https://<nome pubblico>:<porta esterna>`; facoltativo `GIGI_HOOKS_ALLOW` con gli IP del servizio, se sono fissi.
+2. `sudo sh scripts/init-secrets.sh`: crea `secrets/hooks.crt` per quel nome (autofirmato, 825 giorni) e ne stampa l’impronta SHA-256, da dare a chi chiama perché fissi il certificato.
+3. Firewall: `sudo ufw allow 8471/tcp comment 'GIGI OS webhook pubblici'`.
+4. Router: inoltro TCP dalla porta esterna scelta a `<GIGI_BIND>:8471`, senza mascherare l’indirizzo di origine (solo DNAT): così GIGI OS vede chi chiama davvero.
+5. `docker compose up -d api`. L’editor mostra nel blocco webhook anche l’indirizzo pubblico e l’impronta.
+
+Protezioni: token per blocco come sulla LAN, 30 richieste al minuto per IP, corpo massimo 64 KB, timeout di 15 s, e chi sbaglia il token 10 volte in 10 minuti resta bloccato 30 minuti (con un evento di sicurezza). Gli errori non danno dettagli interni. Per spegnerla basta togliere `GIGI_HOOKS_PORT`, la regola UFW e l’inoltro.
+
 **Modello «Borollo: film confermato».** Webhook → «Confermato?» → «Dati del film» (titolo, anno, data) → «Già in libreria?» (se c’è: notifica) → «Fino a 3 giorni prima» della data → «Cerca in italiano» → «Quale scarico?» (le 3 versioni migliori come pulsanti) → «Scarica» in qBittorrent, categoria Film → notifica. Poi il motore media lo importa in Jellyfin come sempre. I campi `status`, `title`, `year` e `date` del modello sono ipotesi: dopo il primo evento di prova di Borollo si adattano nei blocchi «Confermato?» e «Dati del film». Gli altri modelli: «/film da Telegram» e «Avvisami quando un titolo è pronto». Scarica solo ciò che hai diritto di scaricare: la ricerca usa i plugin già installati in qBittorrent.
 
 ## Collegare i servizi

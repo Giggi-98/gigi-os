@@ -3,7 +3,8 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { AgentClient } from './agent.js';
 import { buildApp } from './app.js';
-import { config, tlsOptions } from './config.js';
+import { config, hooksTls, tlsOptions } from './config.js';
+import { buildHooksApp, fingerprint } from './hooks-server.js';
 import { openDb } from './db.js';
 import { Events, followDockerEvents } from './events.js';
 import { Integrations } from './integrations.js';
@@ -198,6 +199,17 @@ async function main() {
 
   await app.listen({ host: config.host, port: config.port });
   log('info', 'GIGI OS API in ascolto', { host: config.host, port: config.port, tls: !!tls });
+
+  // Porta pubblica «solo webhook» (D-045), solo se configurata e con il suo certificato
+  if (config.hooks.port) {
+    const htls = hooksTls();
+    if (!htls) log('warn', 'GIGI_HOOKS_PORT impostata ma manca il certificato secrets/hooks.crt: lancia scripts/init-secrets.sh', {});
+    else {
+      const hooks = await buildHooksApp({ workflows, https: htls, allow: config.hooks.allow, events });
+      await hooks.listen({ host: config.host, port: config.hooks.port });
+      log('info', 'webhook pubblici in ascolto', { host: config.host, port: config.hooks.port, fingerprint: fingerprint(htls.cert) });
+    }
+  }
 
   const stop = async () => {
     await app.close();

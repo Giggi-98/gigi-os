@@ -28,8 +28,23 @@ if [ ! -f secrets/tls.crt ] || [ ! -f secrets/tls.key ]; then
   echo "Creato certificato TLS autofirmato per ${IP} (valido 825 giorni)."
 fi
 
+# Certificato dedicato ai webhook pubblici (D-045), per il nome visto da internet
+if [ -z "${GIGI_HOOKS_HOST:-}" ] && [ -f .env ]; then GIGI_HOOKS_HOST="$(sed -n 's/^GIGI_HOOKS_HOST=//p' .env | tail -1)"; fi
+if [ -n "${GIGI_HOOKS_HOST:-}" ] && { [ ! -f secrets/hooks.crt ] || [ ! -f secrets/hooks.key ]; }; then
+  printf '%s' "$GIGI_HOOKS_HOST" | grep -Eq '^[A-Za-z0-9.-]+$' || { echo "GIGI_HOOKS_HOST non valido: $GIGI_HOOKS_HOST" >&2; exit 1; }
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 825 \
+    -subj "/CN=${GIGI_HOOKS_HOST}" -addext "subjectAltName=DNS:${GIGI_HOOKS_HOST}" \
+    -keyout secrets/hooks.key -out secrets/hooks.crt 2>/dev/null
+  echo "Creato certificato dei webhook pubblici per ${GIGI_HOOKS_HOST} (valido 825 giorni)."
+fi
+
 chown -R "$UIDGID" secrets data
 chmod 400 secrets/master.key secrets/tls.key
 chmod 444 secrets/tls.crt
+[ -f secrets/hooks.key ] && chmod 400 secrets/hooks.key && chmod 444 secrets/hooks.crt
 echo "Impronta SHA-256 del certificato (confrontala con quella mostrata dal browser):"
 openssl x509 -in secrets/tls.crt -noout -fingerprint -sha256
+if [ -f secrets/hooks.crt ]; then
+  echo "Impronta SHA-256 del certificato dei webhook pubblici (da dare a chi chiama, per fissarlo):"
+  openssl x509 -in secrets/hooks.crt -noout -fingerprint -sha256
+fi

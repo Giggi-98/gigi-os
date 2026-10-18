@@ -5,6 +5,7 @@ Per aggiornare un server: `sudo ./update.sh` nella cartella di GIGI OS (vedi LEG
 
 ## [Non rilasciato]
 
+- **Webhook da internet:** porta HTTPS separata che espone solo i webhook dei flussi (mai il pannello), con certificato dedicato al nome pubblico, blocco degli IP che sbagliano il token, reti ammesse e limiti; spenta di default (`GIGI_HOOKS_PORT`).
 - GitHub: la release pubblica le immagini con il proprietario in minuscolo (GHCR lo richiede) e si può riavviare a mano per un tag già pubblicato; la CI usa Trivy fissato a un commit e riporta ogni vulnerabilità come annotazione.
 - Immagini più sicure e leggere: aggiornamenti di sicurezza di Debian/Alpine applicati in build (es. `liblzma5`), npm, npx, corepack e yarn tolti dalle immagini finali.
 - Docker Compose dell’agent ricompilato dai sorgenti ufficiali v5.6.0 con Go 1.26.9 e golang.org/x/net 0.60.0 (il binario pubblicato aveva 4 vulnerabilità alte già corrette).

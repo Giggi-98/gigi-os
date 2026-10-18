@@ -55,7 +55,25 @@ export const config = {
   /** Giorni di storico delle metriche (D-027). */
   metricsDays: Math.min(Math.max(Number(env.GIGI_METRICS_DAYS ?? 30) || 30, 1), 365),
   logLevel: env.GIGI_LOG_LEVEL ?? 'warn',
+  /**
+   * Porta pubblica «solo webhook» (D-045): vuota = spenta. Certificato dedicato al nome pubblico (GIGI_HOOKS_HOST),
+   * indirizzo da mostrare nell'editor (GIGI_HOOKS_PUBLIC_URL, es. https://nome.ddns.net:48470) e reti ammesse.
+   */
+  hooks: {
+    port: Number(env.GIGI_HOOKS_PORT) > 0 ? Number(env.GIGI_HOOKS_PORT) : null,
+    host: env.GIGI_HOOKS_HOST ?? '',
+    publicUrl: /^https:\/\/[\w.-]+(:\d+)?$/.test(env.GIGI_HOOKS_PUBLIC_URL ?? '') ? env.GIGI_HOOKS_PUBLIC_URL! : null,
+    allow: list(env.GIGI_HOOKS_ALLOW, ''),
+    cert: env.GIGI_HOOKS_CERT ?? path.resolve('secrets/hooks.crt'),
+    key: env.GIGI_HOOKS_KEY ?? path.resolve('secrets/hooks.key'),
+  },
 };
+
+export function hooksTls(): { cert: Buffer; key: Buffer } | null {
+  const h = config.hooks;
+  if (!existsSync(h.cert) || !existsSync(h.key)) return null;
+  return { cert: readFileSync(h.cert), key: readFileSync(h.key) };
+}
 
 export function tlsOptions(): { cert: Buffer; key: Buffer } | null {
   if (!config.tlsCert || !config.tlsKey) return null;

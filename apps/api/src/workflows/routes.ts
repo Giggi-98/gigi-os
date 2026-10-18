@@ -5,6 +5,8 @@ import { z } from 'zod';
 import type { Audit, SessionUser } from '../security.js';
 import { Workflows, WorkflowError, type Graph } from './engine.js';
 import { NODES } from './nodes.js';
+import { config, hooksTls } from '../config.js';
+import { fingerprint } from '../hooks-server.js';
 
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
 const who = (req: FastifyRequest) => (req.user as SessionUser).username;
@@ -138,6 +140,11 @@ export function registerWorkflows(app: FastifyInstance, wf: Workflows, audit: Au
 
   app.get('/api/v1/workflows/catalog', admin, async () => ({ nodes: catalog(), templates: TEMPLATES.map((t) => ({ id: t.id, name: t.name, description: t.description })) }));
   app.get('/api/v1/workflows', admin, wrap(() => wf.list()));
+  // Porta pubblica «solo webhook» (D-045): indirizzo da dare ai servizi esterni e impronta del certificato
+  app.get('/api/v1/workflows/hooks-info', admin, async () => {
+    const tls = config.hooks.port ? hooksTls() : null;
+    return { enabled: !!tls, publicUrl: tls ? config.hooks.publicUrl : null, port: config.hooks.port, host: config.hooks.host || null, fingerprint: tls ? fingerprint(tls.cert) : null, allow: config.hooks.allow };
+  });
   app.post(
     '/api/v1/workflows',
     admin,
@@ -227,7 +234,18 @@ export function registerWorkflows(app: FastifyInstance, wf: Workflows, audit: Au
   );
 
   // Webhook in entrata: niente sessione né CSRF (vedi app.ts), token obbligatorio, limite di frequenza
-  const hook = async (req: FastifyRequest, reply: import('fastify').FastifyReply) => {
+  const hook = hookHandler(wf);
+  const hookOpts = { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } };
+  app.post('/api/v1/hooks/:wf/:node', hookOpts, hook);
+  app.put('/api/v1/hooks/:wf/:node', hookOpts, hook);
+}
+
+/**
+ * Gestore dei webhook in entrata, condiviso tra la porta della LAN e quella pubblica «solo webhook» (D-045).
+ * `onResult` riceve lo stato restituito (es. 401) per contare i tentativi sbagliati.
+ */
+export function hookHandler(wf: Workflows, onResult?: (req: FastifyRequest, status: number) => void) {
+  return async (req: FastifyRequest, reply: import('fastify').FastifyReply) => {
     const p = req.params as { wf: string; node: string };
     const auth = String(req.headers.authorization ?? '');
     const token = /^Bearer\s+(\S+)$/i.exec(auth)?.[1] ?? (typeof req.headers['x-gigi-token'] === 'string' ? req.headers['x-gigi-token'] : null);
@@ -235,14 +253,15 @@ export function registerWorkflows(app: FastifyInstance, wf: Workflows, audit: Au
     const headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => keep.includes(k) || /^x-borollo-/.test(k)));
     try {
       const r = await wf.webhook(p.wf, p.node, token, { body: (req.body ?? null) as unknown, query: req.query as Record<string, unknown>, headers, method: req.method, receivedAt: new Date().toISOString() });
+      onResult?.(req, 202);
       if (!r.accepted) return reply.code(202).send({ ok: true, started: false, reason: r.reason });
       return reply.code(202).send(r.respond === 'id' ? { ok: true, started: !!r.runId, runId: r.runId } : { ok: true, started: !!r.runId });
     } catch (e) {
-      if (e instanceof WorkflowError) return reply.code(e.statusCode).send({ error: e.message });
+      if (e instanceof WorkflowError) {
+        onResult?.(req, e.statusCode);
+        return reply.code(e.statusCode).send({ error: e.message });
+      }
       throw e;
     }
   };
-  const hookOpts = { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } };
-  app.post('/api/v1/hooks/:wf/:node', hookOpts, hook);
-  app.put('/api/v1/hooks/:wf/:node', hookOpts, hook);
 }
