@@ -55,6 +55,8 @@ export type RunCtx = {
   nodeName: string;
   secret: string | null;
   state: { get(key: string): string | null; set(key: string, value: string): void };
+  /** Annulla le esecuzioni precedenti di questo flusso passate da questo blocco con la stessa chiave (quante) */
+  supersede(key: string): number;
 };
 
 export type NodeDef = {
@@ -204,6 +206,13 @@ export const NODES: NodeDef[] = [
     trigger: 'webhook',
     secret: 'webhook',
     fields: [
+      {
+        key: 'sample',
+        label: 'Dati di prova per «Esegui» (JSON del corpo)',
+        kind: 'json',
+        default: '{\n  "esempio": true\n}',
+        help: 'Usati da «Esegui» finché non arriva un evento vero; poi si usa l’ultimo ricevuto',
+      },
       {
         key: 'respond',
         label: 'Risposta al chiamante',
@@ -556,6 +565,20 @@ export const NODES: NodeDef[] = [
       if (prev && ctx.deps.now() - prev < days) return { port: 'dup', json: ctx.json };
       ctx.state.set(k, String(ctx.deps.now()));
       return { port: 'new', json: ctx.json };
+    },
+  },
+  {
+    type: 'logic.single',
+    category: 'logic',
+    label: 'Una sola esecuzione per chiave',
+    description: 'Annulla le esecuzioni precedenti di questo flusso con la stessa chiave ancora in corso o in attesa (es. lo stesso film con una data nuova, o annullato).',
+    icon: 'Replace',
+    fields: [{ key: 'key', label: 'Chiave', kind: 'expr', required: true, default: '{{ json.id }}' }],
+    outputs: OUT,
+    async run(ctx) {
+      const key = (await ctx.text('key')).trim().slice(0, 300);
+      if (!key) throw new Error('Chiave vuota: controlla l’espressione');
+      return { port: 'out', json: { ...ctx.json, replaced: ctx.supersede(key) } };
     },
   },
   {

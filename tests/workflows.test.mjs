@@ -308,3 +308,54 @@ test('modello Borollo dall’inizio alla fine: attesa, ricerca in italiano, scel
   ctx2.wf.update(f2.id, { enabled: false });
   wf.update(f.id, { enabled: false });
 });
+
+test('Borollo: data cambiata e annullamento sostituiscono l’attesa; titolo originale; «Esegui» con i dati di prova', async () => {
+  const tpl = TEMPLATES.find((x) => x.id === 'borollo');
+  const t = (name, seeders) => ({ name, url: `magnet:?xt=urn:btih:${seeders}`, size: 3 * 1024 ** 3, seeders, leechers: 0, plugin: 'p', engine: 'x', info: null });
+  const ctx = make({ results: [] });
+  const { wf, calls, deps } = ctx;
+  const f = wf.create('Borollo 3', structuredClone(tpl.graph), 'admin');
+  const token = wf.newWebhookToken(f.id, 'hook');
+  wf.update(f.id, { enabled: true });
+  const send = async (body) => (await wf.webhook(f.id, 'hook', token, { body })).runId;
+  // Prima conferma, poi cambio di data dello stesso film: la prima esecuzione viene annullata
+  const a = await send({ id: 'b1', status: 'confermato', title: 'Dune', year: 2021, date: '2026-11-20' });
+  assert.equal((await settle(wf, a)).status, 'waiting');
+  assert.match(calls.notify.at(-1).title, /Dune confermato per il 2026-11-20/);
+  const b = await send({ id: 'b1', status: 'confermato', title: 'Dune', year: 2021, date: '2026-11-27' });
+  assert.equal((await settle(wf, b)).status, 'waiting');
+  assert.equal(wf.run(a).status, 'cancelled', 'l’attesa con la data vecchia è sostituita');
+  assert.match(wf.run(a).error, /Sostituita/);
+  // Annullamento: cancella l'attesa e avvisa
+  const c = await send({ id: 'b1', status: 'annullato', title: 'Dune', year: 2021, date: '2026-11-27' });
+  assert.equal((await settle(wf, c)).status, 'success');
+  assert.equal(wf.run(b).status, 'cancelled');
+  assert.match(calls.notify.at(-1).title, /annullato/);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM workflow_waits w JOIN workflow_runs r ON r.id = w.run_id WHERE r.workflow_id = ?').get(f.id).n, 0);
+  // Senza id: la chiave è titolo + anno, e una seconda conferma sostituisce comunque la prima
+  const d1 = await send({ status: 'confermato', title: 'Alien', year: 1979, date: '2026-12-01' });
+  await settle(wf, d1);
+  const d2 = await send({ status: 'confermato', title: 'Alien', year: 1979, date: '2026-12-02' });
+  await settle(wf, d2);
+  assert.equal(wf.run(d1).status, 'cancelled');
+  // Titolo italiano senza risultati: si riprova con quello originale
+  let call = 0;
+  deps.integrationAction = async (_id, name, body) => {
+    calls.actions.push([name, body]);
+    if (name === 'searchStart') return { id: ++call };
+    if (name === 'searchResults') return { status: 'Stopped', results: body.id === 1 ? [] : [t('The Name of the Rose 1986 1080p ITA ENG', 12)] };
+    return { ok: true, hashes: ['h'] };
+  };
+  const e1 = await send({ id: 'r1', status: 'confermato', title: 'Il nome della rosa', original_title: 'The Name of the Rose', year: 1986, date: '2020-01-01' });
+  await settle(wf, e1);
+  const patterns = calls.actions.filter(([n]) => n === 'searchStart').map(([, b]) => b.pattern);
+  assert.deepEqual(patterns.slice(-2), ['Il nome della rosa 1986 ITA', 'The Name of the Rose 1986 ITA']);
+  assert.match(calls.approvals.at(-1).options[0].label, /1080p/);
+  // «Esegui» su un webhook che non ha mai ricevuto eventi: usa i dati di prova del blocco
+  const f2 = wf.create('Borollo 4', structuredClone(tpl.graph), 'admin');
+  const m = wf.manual(f2.id, 'hook');
+  const r = await settle(wf, m);
+  assert.match(r.steps[0].output, /"body":\{"event":"film.confirmed"/);
+  assert.equal(r.steps.find((x) => x.name === 'Stato').port, 'r0', 'i dati di prova arrivano fino a «Confermato»');
+  wf.update(f.id, { enabled: false });
+});

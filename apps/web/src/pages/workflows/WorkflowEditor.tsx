@@ -303,7 +303,20 @@ function Editor() {
               <Controls showInteractive={false} />
             </ReactFlow>
           </div>
-          {showRuns && <RunsPanel wfId={id} runId={runId} onPick={setRunId} detail={detail.data ?? null} onClose={() => { setShowRuns(false); setRunId(null); }} />}
+          {showRuns && (
+            <RunsPanel
+              wfId={id}
+              runId={runId}
+              onPick={setRunId}
+              detail={detail.data ?? null}
+              onClose={() => { setShowRuns(false); setRunId(null); }}
+              portLabel={(nodeId, port) => {
+                const n = nodes.find((x) => x.id === nodeId);
+                return n ? outputsOf(n.data.t, n.data.config).find((o) => o.id === port)?.label || port : port;
+              }}
+              connected={(nodeId, port) => edges.some((e) => e.source === nodeId && (e.sourceHandle ?? 'out') === port)}
+            />
+          )}
         </div>
         <div className="min-w-0">
           {sel ? (
@@ -718,7 +731,23 @@ function SampleBox({ wfId, nodeId, saved, webhook }: { wfId: string; nodeId: str
 }
 
 // ───────── esecuzioni ─────────
-function RunsPanel({ wfId, runId, onPick, detail, onClose }: { wfId: string; runId: string | null; onPick: (id: string) => void; detail: RunDetail | null; onClose: () => void }) {
+function RunsPanel({
+  wfId,
+  runId,
+  onPick,
+  detail,
+  onClose,
+  portLabel,
+  connected,
+}: {
+  wfId: string;
+  runId: string | null;
+  onPick: (id: string) => void;
+  detail: RunDetail | null;
+  onClose: () => void;
+  portLabel: (nodeId: string, port: string) => string;
+  connected: (nodeId: string, port: string) => boolean;
+}) {
   const qc = useQueryClient();
   const toast = useToast();
   const runs = useQuery({ queryKey: ['workflow-runs', wfId], queryFn: () => api<RunRow[]>(`/workflows/${wfId}/runs`), refetchInterval: 5000 });
@@ -775,6 +804,16 @@ function RunsPanel({ wfId, runId, onPick, detail, onClose }: { wfId: string; run
               )}
             </div>
             {detail.error && <p className="rounded-lg bg-err-soft px-3 py-2 text-xs text-err">{detail.error}</p>}
+            {(() => {
+              // Fine su un'uscita senza collegamenti (es. «Confermato?» → No): non è un errore, ma va detto
+              const last = detail.steps.at(-1);
+              if (detail.status !== 'success' || !last?.port || last.port === 'out' || connected(last.nodeId, last.port)) return null;
+              return (
+                <p className="rounded-lg bg-warn-soft px-3 py-2 text-xs text-warn">
+                  Si è fermato in «{last.name}»: l’uscita «{portLabel(last.nodeId, last.port)}» non è collegata a nessun blocco. Controlla i dati in ingresso qui sotto.
+                </p>
+              );
+            })()}
             <ol className="space-y-1">
               {detail.steps.map((s, i) => (
                 <li key={i} className="rounded-lg border border-line">

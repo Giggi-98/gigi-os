@@ -135,7 +135,7 @@ Automazioni → **Flussi**: ogni flusso è un insieme di blocchi collegati. Si p
 | Controlla un’API JSON (elementi nuovi) | Ignora doppioni | C’è già in Jellyfin? |
 | GitHub (commit, issue con etichetta, pull request, release, un file che cambia) | **Chiedi conferma** (pulsanti su Telegram e qui) | Scansione Jellyfin |
 | Feed RSS / Atom | | Avvia o riavvia un container consentito |
-| Comando Telegram (es. `/film Matrix`) | | Scrivi un evento |
+| Comando Telegram (es. `/film Matrix`) | **Una sola esecuzione per chiave** (sostituisce le precedenti) | Scrivi un evento |
 
 - **Editor:** aggiungi i blocchi dalla colonna a sinistra, collega un’uscita (pallino a destra) all’ingresso di un altro blocco, clicca un blocco per configurarlo. Non sono ammessi cicli né ingressi nei blocchi di ricezione.
 - **Espressioni:** nei campi si scrivono i dati dei passi precedenti tra doppie graffe, con [JSONata](https://docs.jsonata.org/overview): `{{ json.title }}` (dati attuali), `{{ trigger.body.date }}` (cosa è arrivato), `{{ node.NomeBlocco.campo }}`. Niente codice JavaScript; ogni espressione ha limiti di tempo e di profondità.
@@ -156,7 +156,7 @@ Automazioni → **Flussi**: ogni flusso è un insieme di blocchi collegati. Si p
 
 Protezioni: token per blocco come sulla LAN, 30 richieste al minuto per IP, corpo massimo 64 KB, timeout di 15 s, e chi sbaglia il token 10 volte in 10 minuti resta bloccato 30 minuti (con un evento di sicurezza). Gli errori non danno dettagli interni. Per spegnerla basta togliere `GIGI_HOOKS_PORT`, la regola UFW e l’inoltro.
 
-**Modello «Borollo: film confermato».** Webhook → «Confermato?» → «Dati del film» (titolo, anno, data) → «Già in libreria?» (se c’è: notifica) → «Fino a 3 giorni prima» della data → «Cerca in italiano» → «Quale scarico?» (le 3 versioni migliori come pulsanti) → «Scarica» in qBittorrent, categoria Film → notifica. Poi il motore media lo importa in Jellyfin come sempre. I campi `status`, `title`, `year` e `date` del modello sono ipotesi: dopo il primo evento di prova di Borollo si adattano nei blocchi «Confermato?» e «Dati del film». Gli altri modelli: «/film da Telegram» e «Avvisami quando un titolo è pronto». Scarica solo ciò che hai diritto di scaricare: la ricerca usa i plugin già installati in qBittorrent.
+**Modello «Borollo: film confermato».** Webhook «Borollo» → «Dati del film» (`id`, `status`, `title`, `original_title`, `year`, `date`, `confirmed_by`; senza `id` la chiave è titolo + anno) → «Una sola per film» (una nuova conferma con un’altra data, o un annullamento, annulla l’attesa precedente dello stesso film) → «Stato»: *annullato* → notifica; *confermato* → «Già in libreria?» (se c’è: notifica) → «In programma» (notifica con la data) → «Fino a 3 giorni prima» → «Cerca in italiano» → se non trova, «Cerca col titolo originale» → «Quale scarico?» (le 3 versioni migliori come pulsanti) → «Scarica» in qBittorrent, categoria Film → notifica. Poi il motore media lo importa in Jellyfin come sempre. «Esegui» usa i dati di prova del blocco webhook finché non arriva un evento vero. Gli altri modelli: «/film da Telegram» e «Avvisami quando un titolo è pronto». Scarica solo ciò che hai diritto di scaricare: la ricerca usa i plugin già installati in qBittorrent.
 
 ## Collegare i servizi
 

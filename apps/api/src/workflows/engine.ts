@@ -367,7 +367,13 @@ export class Workflows {
     const wf = this.view(this.row(wfId));
     const n = nodeId ? wf.graph.nodes.find((x) => x.id === nodeId) : wf.graph.nodes.find((x) => x.type === 'trigger.manual') ?? wf.graph.nodes.find((x) => NODE_BY_TYPE.get(x.type)?.category === 'trigger');
     if (!n || NODE_BY_TYPE.get(n.type)?.category !== 'trigger') throw new WorkflowError('Scegli un blocco di ricezione da cui partire');
-    const input = data ?? (n.type === 'trigger.manual' ? parse<Json>(String(n.config.sample ?? '{}'), {}) : (this.sample(wfId, n.id) as Json | null) ?? {});
+    // Webhook senza eventi ricevuti: i suoi dati di prova, con la stessa forma di una chiamata vera
+    const webhookSample = () => ({ body: parse<Json>(String(n.config.sample ?? '{}'), {}), query: {}, headers: {}, method: 'POST', receivedAt: new Date(this.now()).toISOString() });
+    const input =
+      data ??
+      (n.type === 'trigger.manual'
+        ? parse<Json>(String(n.config.sample ?? '{}'), {})
+        : ((this.sample(wfId, n.id) as Json | null) ?? (n.type === 'trigger.webhook' ? webhookSample() : {})));
     const id = this.start(wfId, n, input, true);
     if (!id) throw new WorkflowError('Troppe esecuzioni di questo flusso negli ultimi minuti', 429);
     return id;
@@ -454,7 +460,7 @@ export class Workflows {
       const t0 = this.now();
       let result: Result;
       try {
-        result = await def.run(this.runCtx(wf, node, json, ctx));
+        result = await def.run(this.runCtx(wf, node, json, ctx, runId));
       } catch (e) {
         const msg = (e as Error).message || String(e);
         this.step(runId, node, 'error', null, json, null, msg.slice(0, 2000), t0);
@@ -486,7 +492,7 @@ export class Workflows {
     this.db.prepare('UPDATE workflow_runs SET status = ?, finished_at = ? WHERE id = ?').run(waiting ? 'waiting' : 'success', waiting ? null : this.now(), runId);
   }
 
-  private runCtx(wf: { id: string; name: string }, node: WfNode, json: Json, ctx: Json): RunCtx {
+  private runCtx(wf: { id: string; name: string }, node: WfNode, json: Json, ctx: Json, runId = ''): RunCtx {
     const scope: Scope = { json, trigger: ctx.__trigger ?? null, node: ctx, now: this.now() };
     return {
       json,
@@ -499,6 +505,15 @@ export class Workflows {
       nodeName: node.name,
       secret: this.secretOf(wf.id, node.id),
       state: { get: (k) => this.stateGet(wf.id, node.id, k), set: (k, v) => this.stateSet(wf.id, node.id, k, v) },
+      supersede: (key) => {
+        const k = `single:${key.toLowerCase()}`;
+        const prev = this.stateGet(wf.id, node.id, k);
+        this.stateSet(wf.id, node.id, k, runId);
+        if (!prev || prev === runId) return 0;
+        const r = this.db.prepare("UPDATE workflow_runs SET status = 'cancelled', error = ?, finished_at = ? WHERE id = ? AND status IN ('running', 'waiting')").run(`Sostituita da un’esecuzione più recente (${node.name})`, this.now(), prev);
+        this.db.prepare('DELETE FROM workflow_waits WHERE run_id = ?').run(prev);
+        return Number(r.changes);
+      },
     };
   }
 

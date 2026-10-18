@@ -34,34 +34,85 @@ export const TEMPLATES: { id: string; name: string; description: string; graph: 
   {
     id: 'borollo',
     name: 'Borollo: film confermato',
-    description: 'La wishlist manda un webhook quando confermate un film per una data: se non è già in Jellyfin, pochi giorni prima lo cerca in italiano, ti chiede quale versione scaricare e lo mette in download.',
+    description:
+      'La wishlist manda un webhook quando confermate (o annullate) un film per una data. Se non è già in Jellyfin, 3 giorni prima lo cerca in italiano (poi col titolo originale), ti chiede quale versione scaricare e lo mette in download. Una data nuova o un annullamento sostituiscono l’attesa precedente.',
     graph: {
       nodes: [
-        n('hook', 'trigger.webhook', 'Borollo', 0, 120),
-        n('ok', 'logic.filter', 'Confermato?', 260, 120, { conditions: [{ left: '{{ trigger.body.status }}', op: 'eq', right: 'confermato' }], mode: 'all' }),
-        n('set', 'logic.set', 'Dati del film', 520, 120, {
+        n('hook', 'trigger.webhook', 'Borollo', 0, 200, {
+          respond: 'accepted',
+          sample: JSON.stringify(
+            { event: 'film.confirmed', id: 'prova-1', status: 'confermato', title: 'Il nome della rosa', original_title: 'The Name of the Rose', year: 1986, date: '2026-12-20', time: '21:00', confirmed_by: 'prova' },
+            null,
+            2,
+          ),
+        }),
+        n('set', 'logic.set', 'Dati del film', 260, 200, {
           fields: [
+            // Senza id da Borollo la chiave del film diventa titolo + anno
+            { name: 'id', value: '{{ trigger.body.id ? $string(trigger.body.id) : trigger.body.title & " " & $string(trigger.body.year) }}' },
+            { name: 'status', value: '{{ trigger.body.status }}' },
             { name: 'title', value: '{{ trigger.body.title }}' },
+            { name: 'original_title', value: '{{ trigger.body.original_title }}' },
             { name: 'year', value: '{{ trigger.body.year }}' },
             { name: 'date', value: '{{ trigger.body.date }}' },
+            { name: 'by', value: '{{ trigger.body.confirmed_by }}' },
           ],
           keep: false,
         }),
-        n('jf', 'action.jellyfin_find', 'Già in libreria?', 780, 120, { title: '{{ json.title }}', year: '{{ json.year }}' }),
-        n('have', 'action.notify', 'Già disponibile', 1040, 0, { title: '🎬 {{ json.title }} è già in libreria', body: 'Pronto per il {{ json.date }}.', level: 'info' }),
-        n('wait', 'logic.wait', 'Fino a 3 giorni prima', 1040, 220, { mode: 'until', until: '{{ json.date }}', offsetHours: 72 }),
-        n('search', 'action.torrent_search', 'Cerca in italiano', 1300, 220, { query: '{{ json.title }} {{ json.year }} ITA', category: 'movies' }),
-        n('none', 'action.notify', 'Nessun risultato', 1560, 380, { title: '🔎 Nessuna versione italiana di {{ json.title }}', body: 'Ricerca: {{ json.query }}. Riprova a mano dalla pagina Download.', level: 'warning' }),
-        n('ask', 'logic.approval', 'Quale scarico?', 1560, 160, {
+        n('single', 'logic.single', 'Una sola per film', 520, 200, { key: '{{ json.id }}' }),
+        n('state', 'logic.switch', 'Stato', 780, 200, {
+          routes: [
+            { label: 'Confermato', left: '{{ json.status }}', op: 'eq', right: 'confermato' },
+            { label: 'Annullato', left: '{{ json.status }}', op: 'eq', right: 'annullato' },
+          ],
+        }),
+        n('cancelled', 'action.notify', 'Annullato', 1040, 420, { title: '🗑️ Borollo: {{ json.title }} annullato', body: 'Niente download per questo film.', level: 'info' }),
+        n('jf', 'action.jellyfin_find', 'Già in libreria?', 1040, 120, { title: '{{ json.title }}', year: '{{ json.year }}' }),
+        n('have', 'action.notify', 'Già disponibile', 1300, 0, { title: '🎬 {{ json.title }} è già in libreria', body: 'Pronto per il {{ json.date }}.', level: 'info' }),
+        n('planned', 'action.notify', 'In programma', 1300, 200, {
+          title: '📅 {{ json.title }} confermato per il {{ json.date }}',
+          body: 'Lo cerco in italiano 3 giorni prima e ti chiedo quale versione scaricare{{ json.by ? " · confermato da " & json.by : "" }}.',
+          level: 'info',
+        }),
+        n('wait', 'logic.wait', 'Fino a 3 giorni prima', 1560, 200, { mode: 'until', until: '{{ json.date }}', offsetHours: 72 }),
+        n('search', 'action.torrent_search', 'Cerca in italiano', 1820, 200, { query: '{{ json.title }} {{ json.year }} ITA', category: 'movies' }),
+        n('hasOrig', 'logic.filter', 'Titolo originale?', 2080, 380, {
+          conditions: [
+            { left: '{{ json.original_title }}', op: 'exists', right: '' },
+            { left: '{{ json.original_title }}', op: 'ne', right: '{{ json.title }}' },
+          ],
+          mode: 'all',
+        }),
+        n('search2', 'action.torrent_search', 'Cerca col titolo originale', 2340, 380, { query: '{{ json.original_title }} {{ json.year }} ITA', category: 'movies' }),
+        n('none', 'action.notify', 'Nessun risultato', 2600, 520, { title: '🔎 Nessuna versione italiana di {{ json.title }}', body: 'Ricerca: {{ json.query }}. Riprova a mano dalla pagina Download.', level: 'warning' }),
+        n('ask', 'logic.approval', 'Quale scarico?', 2600, 200, {
           message: '🎬 {{ json.title }} ({{ json.year }}) per il {{ json.date }}: quale versione scarico?',
           options: '{{ json.torrents }}',
           optionLabel: 'quality & " · " & $string(sizeGb) & " GB · " & $string(seeders) & " seed"',
           timeoutHours: 48,
         }),
-        n('add', 'action.torrent_add', 'Scarica', 1820, 120, { url: '{{ json.approval.value.url }}', plugin: '{{ json.approval.value.plugin }}', category: 'Film' }),
-        n('done', 'action.notify', 'In download', 2080, 120, { title: '⬇️ {{ json.title }} in download', body: 'Versione: {{ json.approval.label }}. Te lo segnalo quando è in libreria.', level: 'info' }),
+        n('add', 'action.torrent_add', 'Scarica', 2860, 120, { url: '{{ json.approval.value.url }}', plugin: '{{ json.approval.value.plugin }}', category: 'Film' }),
+        n('done', 'action.notify', 'In download', 3120, 120, { title: '⬇️ {{ json.title }} in download', body: 'Versione: {{ json.approval.label }}. Ti avviso quando è in libreria.', level: 'info' }),
       ],
-      edges: [e('hook', 'out', 'ok'), e('ok', 'true', 'set'), e('set', 'out', 'jf'), e('jf', 'found', 'have'), e('jf', 'missing', 'wait'), e('wait', 'out', 'search'), e('search', 'found', 'ask'), e('search', 'none', 'none'), e('ask', 'approved', 'add'), e('add', 'out', 'done')],
+      edges: [
+        e('hook', 'out', 'set'),
+        e('set', 'out', 'single'),
+        e('single', 'out', 'state'),
+        e('state', 'r0', 'jf'),
+        e('state', 'r1', 'cancelled'),
+        e('jf', 'found', 'have'),
+        e('jf', 'missing', 'planned'),
+        e('planned', 'out', 'wait'),
+        e('wait', 'out', 'search'),
+        e('search', 'found', 'ask'),
+        e('search', 'none', 'hasOrig'),
+        e('hasOrig', 'true', 'search2'),
+        e('hasOrig', 'false', 'none'),
+        e('search2', 'found', 'ask'),
+        e('search2', 'none', 'none'),
+        e('ask', 'approved', 'add'),
+        e('add', 'out', 'done'),
+      ],
     },
   },
   {
