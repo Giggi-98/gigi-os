@@ -46,7 +46,7 @@ Per ogni pagina: `node scripts/dev/i18n-codemod.mjs apps/web/src/pages/<Pagina>.
 - [x] Prima prova di `update.sh` su un server vero (0.3.1 → 0.4.0 su Gigi-Mini-Pc, 2026-12-10)
 - [ ] Flussi (D-041): blocco «servizio di Home Assistant» (serve un’azione nel connettore); firma HMAC dei webhook (stile GitHub); CORS per chi chiama dal browser; trascinamento dalla tavolozza; copia/incolla di blocchi; esportazione/importazione dei flussi in JSON; ripresa di un’esecuzione dal blocco fallito
 - [ ] Borollo: collegare la wishlist vera (formato del webhook da vedere con il primo evento di prova; Borollo deve raggiungere GIGI OS dalla LAN o dalla VPN)
-- [ ] Docker Compose dell’agent: tornare al binario ufficiale quando una release è compilata con Go ≥ 1.26.9 e x/net ≥ 0.60.0 (D-044); fino ad allora aggiornare a mano versione e commit nel Dockerfile
+- [ ] Docker Compose dell’agent: tornare al binario ufficiale quando una release è compilata con Go e x/net aggiornati (D-044); fino ad allora aggiornare a mano versione, commit, Go e x/net nel Dockerfile (ultimo giro: v5.8.1, Go 1.26.12, x/net 0.65.0, 2026-12-10)
 - [ ] Cestino: svuotamento automatico dopo N giorni e spazio occupato in evidenza (D-038)
 - [x] Aggiornamenti: leggere `/run/reboot-required`; pacchetti e riavvio dall’interfaccia (D-046)
 - [x] Aggiornamento con un clic per gli stack autorizzati esplicitamente (D-047)

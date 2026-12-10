@@ -5,6 +5,13 @@ Per aggiornare un server: `sudo ./update.sh` nella cartella di GIGI OS (vedi LEG
 
 ## [Non rilasciato]
 
+## [0.5.1] — 2026-12-10
+
+Aggiornamento da 0.5.0: «Aggiorna GIGI OS» dalla pagina Aggiornamenti, oppure `sudo ./update.sh`. Nessuna migrazione del database.
+
+- Sicurezza: Docker Compose dell’agent passa a v5.8.1, ricompilato con Go 1.26.12, containerd 2.4.2 e golang.org/x/net 0.65.0 (Trivy segnalava 3 vulnerabilità nel binario della 0.5.0).
+- `update.sh` restituisce al proprietario della cartella i file di `.git` rimasti di root (es. dopo un `git commit` lanciato con sudo): prima l’aggiornamento si fermava con «impossibile scaricare da origin».
+
 ## [0.5.0] — 2026-12-10
 
 Aggiornamento da 0.4.0: `sudo ./update.sh` (o «Aggiorna GIGI OS» dalla pagina Aggiornamenti): reinstalla da solo l’helper di sistema. Nessuna migrazione del database.

@@ -66,6 +66,13 @@ g() {
   fi
 }
 
+# File di git rimasti di root (es. un «git commit» lanciato con sudo): git, che gira come proprietario, non potrebbe
+# più scaricare la versione nuova. Si restituiscono al proprietario della cartella.
+if [ "$(id -u)" = 0 ] && [ "$OWNER" != root ] && [ "$DRY" = 0 ] && [ -n "$(find "$DIR/.git" -user root -print -quit 2>/dev/null)" ]; then
+  find "$DIR/.git" -user root -exec chown -h "$OWNER:" {} +
+  info "file di .git restituiti a $OWNER"
+fi
+
 if command -v flock >/dev/null 2>&1 && [ "$DRY" = 0 ] && [ "$CHECK" = 0 ]; then
   exec 9>"$DIR/.update.lock"
   flock -n 9 || die "Un altro aggiornamento è in corso"
