@@ -54,7 +54,7 @@ CMD ["node", "apps/api/dist/index.js"]
 # i binari pubblicati restano indietro su Go e golang.org/x/net rispetto alle correzioni di sicurezza.
 # Sorgenti fissati al commit del tag v5.8.1 (containerd 2.4.2); Go 1.26.12, x/net 0.65.0 (Trivy, 2026-12-10).
 # Compilazione incrociata (niente emulazione per arm64).
-FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine AS compose
+FROM --platform=$BUILDPLATFORM golang:1.27.0-alpine AS compose
 ARG TARGETOS=linux
 ARG TARGETARCH
 ARG COMPOSE_VERSION=v5.8.1
