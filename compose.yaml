@@ -58,6 +58,8 @@ services:
       # Aggiornamenti del sistema operativo (D-032), sola lettura: riepilogo di update-notifier, timestamp di apt, kernel installati
       - /var/lib/update-notifier:/host/update-notifier:ro
       - /var/lib/apt/periodic:/host/apt-periodic:ro
+      # Solo per la data dell'ultimo «apt update» riuscito (D-046)
+      - /var/lib/apt/lists:/host/apt-lists:ro
       - /boot:/host/boot:ro
       # Stack creati dal wizard: stesso percorso dell'host, così ./data nel compose diventa <radice>/<nome>/data
       - ${GIGI_STACKS_ROOT:-/opt/stacks}:${GIGI_STACKS_ROOT:-/opt/stacks}
@@ -101,6 +103,9 @@ services:
       # Versione in uso e repo GitHub delle release per il controllo aggiornamenti di GIGI OS (vuoto = nessun controllo)
       GIGI_VERSION: ${GIGI_VERSION:-0.3.1}
       GIGI_RELEASE_REPO: ${GIGI_RELEASE_REPO:-}
+      # Helper di sistema (D-046): richieste scritte da qui, stato di root letto in sola lettura
+      GIGI_HOST_REQUESTS: /host-helper/requests
+      GIGI_HOST_STATE: /host-helper/state
       GIGI_BACKUP_DIR: /backups
       GIGI_BACKUP_EXTRA: env=/backup-src/.env,compose.yaml=/backup-src/compose.yaml
     volumes:
@@ -111,6 +116,10 @@ services:
       - ./compose.yaml:/backup-src/compose.yaml:ro
       # DNS reali dell'host (systemd-resolved) per la pagina Rete, in sola lettura
       - /run/systemd/resolve:/host/resolve:ro
+      # Helper di sistema (D-046), installato a parte con sudo sh scripts/host/install-host-helper.sh.
+      # Senza helper queste cartelle restano vuote e la pagina Aggiornamenti funziona in sola lettura.
+      - ${GIGI_HOST_HELPER_DIR:-/var/lib/gigi-os-host}/requests:/host-helper/requests
+      - ${GIGI_HOST_HELPER_DIR:-/var/lib/gigi-os-host}/state:/host-helper/state:ro
       # Le configurazioni di qBittorrent e Jellyfin da includere nei backup dipendono dall'host: vedi compose.override.example.yaml
       - gigi-run:/run/gigi
     healthcheck:

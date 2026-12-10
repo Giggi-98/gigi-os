@@ -1,8 +1,10 @@
-// Aggiornamenti (D-032): solo rilevamento. GIGI OS non aggiorna nulla da solo; per gli stack non suoi mostra il comando.
+// Aggiornamenti (D-032, D-046): rilevamento; con l'helper di sistema anche aggiornamento dei pacchetti, riavvio del server
+// e aggiornamento di GIGI OS, sempre su richiesta di un admin. Per gli stack non suoi mostra il comando.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AppWindow, Boxes, Check, CircleArrowUp, Copy, HardDrive, RefreshCw } from 'lucide-react';
+import { AppWindow, Boxes, Check, CircleArrowUp, Copy, HardDrive, ListChecks, Power, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { GigiUpdateDialog, JobsList, RebootDialog, UpgradeDialog, useHelper, useHostAction, type HelperStatus } from '../components/HostOps';
 import { Badge, Button, Card, Empty, ErrorBox, PageHeader, Skeleton, useToast, type Tone } from '../components/ui';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -26,10 +28,13 @@ type Result = {
   host: {
     supported: boolean;
     packages: { upgradable: number | null; security: number; esm: number; at: number | null } | null;
-    apt: { lastUpdate: number | null; lastSuccess: number | null; lastUnattended: number | null };
+    apt: { lastUpdate: number | null; lastSuccess: number | null; lastUnattended: number | null; listsAt?: number | null };
     unattendedEnabled: boolean;
     kernel: { running: string; newest: string | null; rebootNeeded: boolean };
     aptStale: boolean;
+    packagesStale?: boolean;
+    source?: 'helper' | 'update-notifier';
+    rebootPkgs?: string[];
   } | null;
   hostError: string | null;
   apps: { name: string; status: 'aggiornato' | 'disponibile' | 'non configurato' | 'errore'; current: string | null; latest: string | null; detail: string | null }[];
@@ -99,8 +104,16 @@ export function UpdatesPage() {
   const qc = useQueryClient();
   const toast = useToast();
   const q = useQuery({ queryKey: ['updates'], queryFn: () => api<Result | null>('/updates'), refetchInterval: 60_000 });
+  const helper = useHelper();
+  const hs = helper.data;
+  const [dialog, setDialog] = useState<'reboot' | 'upgrade' | 'gigi' | null>(null);
   const check = useMutation({
-    mutationFn: () => api<Result>('/updates/check', { method: 'POST' }),
+    // Con l'helper si aggiornano anche gli indici di apt (in sottofondo, pochi secondi)
+    mutationFn: async () => {
+      if (hs?.ready && !hs.jobs.some((j) => j.action === 'apt-check' && (j.state === 'in coda' || j.state === 'in corso')))
+        await api('/host/helper/actions', { method: 'POST', body: { action: 'apt-check' } }).catch(() => {});
+      return api<Result>('/updates/check', { method: 'POST' });
+    },
     onSuccess: (r) => {
       qc.setQueryData(['updates'], r);
       toast('ok', 'Controllo completato');
@@ -117,7 +130,7 @@ export function UpdatesPage() {
     <div>
       <PageHeader
         title="Aggiornamenti"
-        description={`Solo rilevamento: GIGI OS non aggiorna nulla da solo. Controllo automatico ogni 12 ore${r ? ` · ultimo ${ago(r.checkedAt)}` : ''}.`}
+        description={`GIGI OS non aggiorna nulla da solo: ogni aggiornamento o riavvio parte da un admin. Controllo automatico ogni 12 ore${r ? ` · ultimo ${ago(r.checkedAt)}` : ''}.`}
         actions={
           isAdmin && (
             <Button size="sm" variant="primary" onClick={() => check.mutate()} loading={check.isPending}>
@@ -186,47 +199,50 @@ export function UpdatesPage() {
             </p>
           </Card>
 
-          <Card title="Sistema operativo" icon={<HardDrive />} className="xl:col-span-2">
+          <Card
+            title="Sistema operativo"
+            icon={<HardDrive />}
+            className="xl:col-span-2"
+            actions={
+              isAdmin &&
+              hs?.ready && (
+                <div className="flex gap-2">
+                  <Button size="sm" variant="primary" disabled={!hs.packages?.length || hs.jobs.some((j) => j.action === 'apt-upgrade' && (j.state === 'in coda' || j.state === 'in corso'))} onClick={() => setDialog('upgrade')}>
+                    <CircleArrowUp /> Aggiorna pacchetti
+                  </Button>
+                  <Button size="sm" variant={hs.reboot.required || h?.kernel.rebootNeeded ? 'danger' : 'secondary'} disabled={!!hs.reboot.scheduled} onClick={() => setDialog('reboot')}>
+                    <Power /> Riavvia…
+                  </Button>
+                </div>
+              )
+            }
+          >
             {r.hostError && <ErrorBox error={new Error(r.hostError)} compact />}
             {h && !h.supported && <p className="text-xs text-muted">Non disponibile su questo sistema: servono i file di apt di Debian/Ubuntu.</p>}
             {h?.supported && (
               <dl className="divide-y divide-line text-[13px]">
                 <Row k="Pacchetti">
-                  {h.packages?.upgradable === null || !h.packages ? (
-                    'sconosciuto'
-                  ) : h.packages.upgradable ? (
-                    <>
-                      <Badge tone={h.packages.security ? 'warn' : 'accent'}>{h.packages.upgradable} da aggiornare</Badge>
-                      {h.packages.security > 0 && <span className="ml-2 text-xs text-warn">{h.packages.security} di sicurezza</span>}
-                    </>
-                  ) : (
-                    <Badge tone="ok">aggiornati</Badge>
-                  )}
-                  {h.packages?.esm ? <span className="ml-2 text-xs text-muted">+{h.packages.esm} con Ubuntu Pro (ESM)</span> : null}
-                  {h.packages?.at && <div className="mt-0.5 text-[11px] text-muted">dati del {dateTime(h.packages.at)}</div>}
+                  <Packages h={h} hs={hs} />
                 </Row>
                 <Row k="Indici dei pacchetti">
                   {h.apt.lastSuccess ? `aggiornati ${ago(h.apt.lastSuccess)}` : 'mai'}
                   {h.aptStale && (
                     <div className="mt-1 text-xs text-warn">
-                      Da più di 2 giorni apt non riesce ad aggiornarli (ultimo tentativo {ago(h.apt.lastUpdate!)}). Esegui <code className="font-mono whitespace-nowrap">sudo apt update</code> per vedere quale sorgente non risponde.
+                      Da più di 3 giorni apt non riesce ad aggiornarli. Esegui <code className="font-mono whitespace-nowrap">sudo apt update</code> per vedere quale sorgente non risponde.
                     </div>
                   )}
                 </Row>
                 <Row k="Aggiornamenti automatici">
                   {h.unattendedEnabled ? <Badge tone="ok">attivi</Badge> : <Badge>non attivi</Badge>}
                   {h.apt.lastUnattended && <span className="ml-2 text-xs text-muted">ultimo giro {ago(h.apt.lastUnattended)}</span>}
+                  {h.unattendedEnabled && <div className="mt-0.5 text-[11px] text-muted">Installano da soli gli aggiornamenti di sicurezza; il riavvio resta da fare.</div>}
                 </Row>
-                <Row k="Kernel">
-                  <span className="font-mono text-xs">{h.kernel.running}</span>
-                  {h.kernel.rebootNeeded && (
-                    <div className="mt-1">
-                      <Badge tone="warn">riavvio necessario</Badge> <span className="text-xs text-muted">installato {h.kernel.newest}</span>
-                    </div>
-                  )}
+                <Row k="Riavvio">
+                  <RebootRow h={h} hs={hs} />
                 </Row>
               </dl>
             )}
+            {isAdmin && helper.isSuccess && !hs?.ready && <HelperHint hs={hs} />}
           </Card>
 
           <Card title="App e GIGI OS" icon={<AppWindow />}>
@@ -251,7 +267,14 @@ export function UpdatesPage() {
                     Novità
                   </a>
                 )}
-                {gigiNew && (
+                {gigiNew && isAdmin && hs?.ready && (
+                  <div className="mt-1.5">
+                    <Button size="sm" variant="primary" onClick={() => setDialog('gigi')} disabled={hs.jobs.some((j) => j.action === 'gigi-update' && (j.state === 'in coda' || j.state === 'in corso'))}>
+                      <CircleArrowUp /> Aggiorna GIGI OS
+                    </Button>
+                  </div>
+                )}
+                {gigiNew && !hs?.ready && (
                   <div className="mt-1.5 space-y-1 text-[11px] text-muted">
                     <div>Sul server, nella cartella di GIGI OS (backup e ripristino automatici se qualcosa va storto):</div>
                     <CopyCmd cmd="sudo ./update.sh" />
@@ -263,8 +286,110 @@ export function UpdatesPage() {
               </Row>
             </dl>
           </Card>
+
+          {hs?.installed && (
+            <Card title="Operazioni" icon={<ListChecks />} subtitle="Eseguite sul server dall’helper di sistema" className="xl:col-span-3">
+              <JobsList jobs={hs.jobs} />
+            </Card>
+          )}
         </div>
       )}
+      <RebootDialog open={dialog === 'reboot'} onClose={() => setDialog(null)} status={hs} />
+      <UpgradeDialog open={dialog === 'upgrade'} onClose={() => setDialog(null)} status={hs} />
+      {r && r.gigi.latest && <GigiUpdateDialog open={dialog === 'gigi'} onClose={() => setDialog(null)} from={r.gigi.version} to={r.gigi.latest} />}
+    </div>
+  );
+}
+
+type Host = NonNullable<Result['host']>;
+
+function Packages({ h, hs }: { h: Host; hs: HelperStatus | undefined }) {
+  const [open, setOpen] = useState(false);
+  const pkgs = hs?.installed ? hs.packages : null;
+  if (h.packages?.upgradable === null || !h.packages)
+    return (
+      <>
+        sconosciuto
+        {h.packagesStale && (
+          <div className="mt-0.5 text-[11px] text-muted">
+            Il conteggio di update-notifier è fermo al {h.packages?.at ? dateTime(h.packages.at) : '?'} (pacchetto rimosso o non attivo). Con l’helper di sistema il conteggio torna reale.
+          </div>
+        )}
+      </>
+    );
+  return (
+    <>
+      {h.packages.upgradable ? (
+        <>
+          <Badge tone={h.packages.security ? 'warn' : 'accent'}>{h.packages.upgradable} da aggiornare</Badge>
+          {h.packages.security > 0 && <span className="ml-2 text-xs text-warn">{h.packages.security} di sicurezza</span>}
+          {pkgs && pkgs.length > 0 && (
+            <button type="button" className="ml-2 text-xs text-accent hover:underline" onClick={() => setOpen(!open)} aria-expanded={open}>
+              {open ? 'Nascondi' : 'Elenco'}
+            </button>
+          )}
+        </>
+      ) : (
+        <Badge tone="ok">aggiornati</Badge>
+      )}
+      {h.packages.esm ? <span className="ml-2 text-xs text-muted">+{h.packages.esm} con Ubuntu Pro (ESM)</span> : null}
+      {h.packages.at && <div className="mt-0.5 text-[11px] text-muted">dati del {dateTime(h.packages.at)}</div>}
+      {open && pkgs && (
+        <ul className="mt-2 max-h-48 overflow-y-auto rounded-lg border border-line text-xs">
+          {pkgs.map((p) => (
+            <li key={p.name} className="flex gap-2 border-b border-line/60 px-2 py-1 last:border-0">
+              <span className="font-mono">{p.name}</span>
+              <span className="min-w-0 flex-1 truncate text-right font-mono text-muted">{p.version}</span>
+              {p.security && <Badge tone="warn">sicurezza</Badge>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function RebootRow({ h, hs }: { h: Host; hs: HelperStatus | undefined }) {
+  const { isAdmin } = useAuth();
+  const cancel = useHostAction();
+  const kernelNew = h.kernel.newest && h.kernel.newest !== h.kernel.running && h.kernel.rebootNeeded;
+  const why = [kernelNew ? `kernel ${h.kernel.newest}` : null, ...(h.rebootPkgs ?? hs?.reboot.pkgs ?? []).filter((p) => !p.startsWith('linux-'))].filter(Boolean);
+  return (
+    <>
+      {hs?.reboot.scheduled ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge tone="warn">programmato alle {new Date(hs.reboot.scheduled.at).toLocaleTimeString()}</Badge>
+          {isAdmin && (
+            <Button size="sm" loading={cancel.isPending} onClick={() => cancel.mutate({ action: 'reboot-cancel' })}>
+              Annulla il riavvio
+            </Button>
+          )}
+        </div>
+      ) : h.kernel.rebootNeeded ? (
+        <Badge tone="warn">necessario</Badge>
+      ) : (
+        <Badge tone="ok">non necessario</Badge>
+      )}
+      {why.length > 0 && <div className="mt-0.5 text-[11px] text-muted">Per: {why.join(', ')}</div>}
+      <div className="mt-0.5 text-[11px] text-muted">
+        Kernel in uso <span className="font-mono">{h.kernel.running}</span>
+      </div>
+    </>
+  );
+}
+
+function HelperHint({ hs }: { hs: HelperStatus | undefined }) {
+  return (
+    <div className="mt-3 space-y-1.5 rounded-lg border border-line bg-surface-2 p-3 text-xs text-fg-2">
+      <div className="font-medium text-fg">Aggiornare e riavviare da qui</div>
+      {hs?.installed ? (
+        <p>L’helper è installato ma GIGI OS non può scrivere nella sua cartella delle richieste: rilancia l’installazione e riavvia lo stack di GIGI OS.</p>
+      ) : (
+        <p>
+          Serve l’helper di sistema: un piccolo servizio di root che esegue solo azioni fisse (aggiornare i pacchetti, riavviare, aggiornare GIGI OS) quando un admin lo chiede da qui. Sul server, nella cartella di GIGI OS:
+        </p>
+      )}
+      <CopyCmd cmd="sudo sh scripts/host/install-host-helper.sh" />
     </div>
   );
 }

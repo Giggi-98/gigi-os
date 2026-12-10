@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import type { AgentClient } from './agent.js';
 import { getSetting, setSetting, type DB } from './db.js';
 import type { Events } from './events.js';
+import type { HelperStatus } from './host-helper.js';
 import type { Integrations } from './integrations.js';
 import type { Audit } from './security.js';
 
@@ -44,6 +45,8 @@ export function parseTag(tag: string): Ver | null {
   if (!m) return null;
   return { tag, prefix: m[1], nums: m[2].split('.').map(Number), suffix: m[3] ?? '' };
 }
+/** Kernel «7.0.0-48-generic» più recente di «7.0.0-44-generic» (numeri a pezzi). */
+const kernelNewer = (a: string, b: string) => cmp(a.split(/[.-]/).map((x) => Number(x) || 0), b.split(/[.-]/).map((x) => Number(x) || 0)) > 0;
 const cmp = (a: number[], b: number[]) => {
   for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) - (b[i] ?? 0);
   return 0;
@@ -125,17 +128,60 @@ type AgentImage = { ref: string; containers: string[]; project: string | null; w
 type AgentHost = {
   supported: boolean;
   packages: { upgradable: number | null; security: number; esm: number; at: number | null } | null;
-  apt: { lastUpdate: number | null; lastSuccess: number | null; lastUnattended: number | null };
+  apt: { lastUpdate: number | null; lastSuccess: number | null; lastUnattended: number | null; listsAt?: number | null };
   unattendedEnabled: boolean;
   kernel: { running: string; newest: string | null; rebootNeeded: boolean };
 };
+/** Stato del sistema operativo come lo vede l'interfaccia: dati dell'agent, corretti con quelli dell'helper se installato (D-046). */
+export type HostResult = AgentHost & {
+  aptStale: boolean;
+  /** update-notifier non aggiorna più il conteggio (es. pacchetto rimosso): il numero è vecchio. */
+  packagesStale: boolean;
+  source: 'helper' | 'update-notifier';
+  rebootPkgs: string[];
+};
+
+/**
+ * Unisce i dati dell'agent con quelli dell'helper. Con l'helper: pacchetti reali da «apt list --upgradable» e
+ * /run/reboot-required. Senza: update-notifier, con la data degli indici di apt per capire se è fermo.
+ */
+export function mergeHost(a: AgentHost, h: Pick<HelperStatus, 'installed' | 'packages' | 'updatedAt' | 'aptListsAt' | 'reboot'> | null, now: number): HostResult {
+  const listsAt = h?.aptListsAt ?? a.apt.listsAt ?? null;
+  // Indici fermi: con la data della cartella degli indici (affidabile) oltre 3 giorni; altrimenti, come prima, i timestamp di apt
+  const aptStale = listsAt
+    ? now - listsAt > 72 * HOUR
+    : !!a.apt.lastSuccess && !!a.apt.lastUpdate && a.apt.lastUpdate - a.apt.lastSuccess > 48 * HOUR;
+  const apt = { ...a.apt, lastSuccess: Math.max(a.apt.lastSuccess ?? 0, listsAt ?? 0) || null, listsAt };
+  if (h?.installed && h.packages) {
+    return {
+      ...a,
+      apt,
+      packages: { upgradable: h.packages.length, security: h.packages.filter((p) => p.security).length, esm: a.packages?.esm ?? 0, at: h.updatedAt },
+      kernel: { ...a.kernel, rebootNeeded: a.kernel.rebootNeeded || h.reboot.required },
+      aptStale,
+      packagesStale: false,
+      source: 'helper',
+      rebootPkgs: h.reboot.pkgs,
+    };
+  }
+  const packagesStale = !!a.packages?.at && !!listsAt && listsAt - a.packages.at > 48 * HOUR;
+  return {
+    ...a,
+    apt,
+    packages: a.packages && packagesStale ? { ...a.packages, upgradable: null } : a.packages,
+    aptStale,
+    packagesStale,
+    source: 'update-notifier',
+    rebootPkgs: [],
+  };
+}
 export type ImageResult = AgentImage & { newerVersion: string | null; versionError: string | null; managedByGigi: boolean };
 export type AppResult = { name: string; status: 'aggiornato' | 'disponibile' | 'non configurato' | 'errore'; current: string | null; latest: string | null; detail: string | null };
 export type UpdatesResult = {
   checkedAt: number;
   images: ImageResult[] | null;
   imagesError: string | null;
-  host: (AgentHost & { aptStale: boolean }) | null;
+  host: HostResult | null;
   hostError: string | null;
   apps: AppResult[];
   gigi: { version: string; latest: string | null; source: string | null; error: string | null; url: string | null };
@@ -150,7 +196,7 @@ export class Updates {
     private agent: Pick<AgentClient, 'json'>,
     private integrations: Pick<Integrations, 'list' | 'resource'>,
     private events: Pick<Events, 'add'>,
-    private opts: { version: string; releaseRepo: string | null; stackRoots: string[]; fetch?: Fetch; now?: () => number },
+    private opts: { version: string; releaseRepo: string | null; stackRoots: string[]; fetch?: Fetch; now?: () => number; hostHelper?: { status: () => HelperStatus } },
   ) {}
 
   private now() {
@@ -160,6 +206,14 @@ export class Updates {
   last(): UpdatesResult | null {
     try {
       return JSON.parse(getSetting(this.db, 'updates.last') ?? 'null');
+    } catch {
+      return null;
+    }
+  }
+
+  private helperStatus() {
+    try {
+      return this.opts.hostHelper?.status() ?? null;
     } catch {
       return null;
     }
@@ -241,8 +295,7 @@ export class Updates {
       checkedAt: now,
       images,
       imagesError: 'err' in imgs ? imgs.err : null,
-      // Indici di apt fermi da più di 2 giorni nonostante i tentativi: di solito una sorgente non risponde
-      host: hostOk ? { ...hostOk, aptStale: !!hostOk.apt.lastSuccess && !!hostOk.apt.lastUpdate && hostOk.apt.lastUpdate - hostOk.apt.lastSuccess > 48 * HOUR } : null,
+      host: hostOk ? mergeHost(hostOk, this.helperStatus(), now) : null,
       hostError: 'err' in host ? host.err : null,
       apps,
       gigi,
@@ -261,10 +314,14 @@ export class Updates {
     }
     const h = r.host;
     if (h?.packages?.upgradable) found.push([`apt:${h.packages.upgradable}:${h.packages.security}`, h.packages.security ? 'warning' : 'info', `Aggiornamenti di sistema: ${h.packages.upgradable} pacchetti${h.packages.security ? ` (${h.packages.security} di sicurezza)` : ''}`, null]);
-    if (h?.kernel.rebootNeeded) found.push([`reboot:${h.kernel.newest}`, 'warning', `Riavvio necessario per il kernel ${h.kernel.newest}`, `In uso: ${h.kernel.running}`]);
-    if (h?.aptStale) found.push([`aptstale:${h.apt.lastSuccess}`, 'warning', 'Gli indici dei pacchetti non si aggiornano', 'Prova «sudo apt update» per vedere quale sorgente non risponde']);
+    if (h?.kernel.rebootNeeded) {
+      const kernel = h.kernel.newest && h.kernel.newest !== h.kernel.running && kernelNewer(h.kernel.newest, h.kernel.running);
+      const why = [kernel ? `kernel ${h.kernel.newest}` : null, ...(h.rebootPkgs ?? [])].filter(Boolean).join(', ');
+      found.push([`reboot:${kernel ? h.kernel.newest : ''}:${(h.rebootPkgs ?? []).join(',')}`, 'warning', `Riavvio del server necessario${why ? ` (${why})` : ''}`, `Kernel in uso: ${h.kernel.running}. Si può riavviare da Aggiornamenti.`]);
+    }
+    if (h?.aptStale) found.push([`aptstale:${h.apt.lastSuccess}`, 'warning', 'Gli indici dei pacchetti non si aggiornano da più di 3 giorni', 'Prova «sudo apt update» per vedere quale sorgente non risponde']);
     for (const a of r.apps) if (a.status === 'disponibile') found.push([`app:${a.name}:${a.latest ?? ''}`, 'info', `${a.name}: aggiornamento disponibile${a.latest ? ` (${a.current ?? '?'} → ${a.latest})` : ''}`, null]);
-    if (r.gigi.latest && compareVersions(r.gigi.latest, r.gigi.version) > 0) found.push([`gigi:${r.gigi.latest}`, 'info', `GIGI OS ${r.gigi.latest} disponibile`, `In uso: ${r.gigi.version}. Per aggiornare, nella cartella di GIGI OS sul server: sudo ./update.sh`]);
+    if (r.gigi.latest && compareVersions(r.gigi.latest, r.gigi.version) > 0) found.push([`gigi:${r.gigi.latest}`, 'info', `GIGI OS ${r.gigi.latest} disponibile`, `In uso: ${r.gigi.version}. Si aggiorna da Aggiornamenti (con l'helper di sistema) o sul server con sudo ./update.sh`]);
     // La deduplicazione degli eventi dura 30 minuti: qui si ricorda ciò che è già stato segnalato
     let seen: string[] = [];
     try {

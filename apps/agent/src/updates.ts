@@ -60,6 +60,8 @@ export async function imageUpdates(): Promise<ImageCheck[]> {
 
 const NOTIFIER = '/host/update-notifier/updates-available';
 const PERIODIC = '/host/apt-periodic';
+// Cartella degli indici di apt: la sua data cambia a ogni «apt update» riuscito, anche senza update-notifier
+const LISTS = '/host/apt-lists';
 const BOOT = '/host/boot';
 const UNITS = '/host/units/etc';
 
@@ -100,13 +102,14 @@ export function parseNotifier(txt: string) {
 }
 
 export async function hostUpdates() {
-  const [notifierTxt, notifierAt, updateAt, successAt, unattendedAt, kernels] = await Promise.all([
+  const [notifierTxt, notifierAt, updateAt, successAt, unattendedAt, kernels, listsAt] = await Promise.all([
     readFile(NOTIFIER, 'utf8').catch(() => null),
     mtime(NOTIFIER),
     mtime(`${PERIODIC}/update-stamp`),
     mtime(`${PERIODIC}/update-success-stamp`),
     mtime(`${PERIODIC}/unattended-upgrades-stamp`),
     readdir(BOOT).catch(() => null),
+    mtime(LISTS),
   ]);
   const running = os.release();
   const installed = (kernels ?? []).filter((f) => /^vmlinuz-\d/.test(f)).map((f) => f.slice('vmlinuz-'.length)).sort(kernelCompare);
@@ -114,7 +117,7 @@ export async function hostUpdates() {
   return {
     supported: notifierTxt !== null || updateAt !== null,
     packages: notifierTxt ? { ...parseNotifier(notifierTxt), at: notifierAt } : null,
-    apt: { lastUpdate: updateAt, lastSuccess: successAt, lastUnattended: unattendedAt },
+    apt: { lastUpdate: updateAt, lastSuccess: successAt, lastUnattended: unattendedAt, listsAt },
     unattendedEnabled: existsSync(`${UNITS}/multi-user.target.wants/unattended-upgrades.service`) || existsSync(`${UNITS}/timers.target.wants/apt-daily-upgrade.timer`),
     kernel: { running, newest, rebootNeeded: !!newest && kernelCompare(newest, running) > 0 },
   };

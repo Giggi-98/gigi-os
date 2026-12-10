@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { lang, setLang, t } from '../lib/i18n';
 import { CommandPalette, usePaletteShortcut } from './CommandPalette';
+import { HostBanner } from './HostOps';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { ROLE_LABEL } from '../lib/api';
@@ -246,6 +247,7 @@ export function Layout() {
         {paletteOpen && <CommandPalette open onClose={() => setPaletteOpen(false)} pages={pages} />}
         <main className="min-h-0 flex-1 overflow-y-auto px-4 pt-5 pb-[calc(2rem+env(safe-area-inset-bottom,0px))] md:px-6">
           <div className="mx-auto max-w-[1600px]">
+            <HostBanner />
             <Outlet />
           </div>
         </main>

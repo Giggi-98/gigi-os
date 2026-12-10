@@ -17,6 +17,7 @@ import { TelegramBot } from './telegram.js';
 import { Workflows } from './workflows/engine.js';
 import { Digest } from './digest.js';
 import { Updates } from './updates.js';
+import { HostHelper } from './host-helper.js';
 import { MFA_REQUIRED } from './mfa.js';
 import { Automations, watchDownloads } from './automations.js';
 import { Backups } from './backup.js';
@@ -66,7 +67,9 @@ async function main() {
   metrics.start((m, e) => log('warn', m, e ?? {}));
   const media = new MediaBridge(new AgentClient(config.mediaSocket, 'Motore media'), agent, integrations, events, new AgentClient(config.filesSocket, 'File manager'));
   const warn = (m: string, e?: object) => log('warn', m, e ?? {});
-  const updates = new Updates(db, agent, integrations, events, { version: config.version, releaseRepo: config.releaseRepo, stackRoots: config.stackRoots });
+  const hostHelper = new HostHelper(db, events, config.hostHelper);
+  hostHelper.start(warn);
+  const updates = new Updates(db, agent, integrations, events, { version: config.version, releaseRepo: config.releaseRepo, stackRoots: config.stackRoots, hostHelper });
   updates.start(warn);
   const digest = new Digest(db, automations, metrics, agent, integrations, media, undefined, updates);
   digest.start(warn);
@@ -155,6 +158,7 @@ async function main() {
     bot,
     digest,
     updates,
+    hostHelper,
     workflows,
   });
 

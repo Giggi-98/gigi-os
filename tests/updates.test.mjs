@@ -142,7 +142,7 @@ test('controllo completo: container, versioni, sistema, app, GIGI OS', async () 
   assert.deepEqual(r.apps.map((a) => [a.name, a.status]), [['Jellyfin', 'disponibile'], ['Home Assistant · Home Assistant Core', 'disponibile']]);
   assert.equal(r.gigi.latest, '0.3.0');
   const titles = updEvents().map((e) => e.title);
-  for (const re of [/Nuova immagine per jellyfin/, /armony-navidrome: 0\.64\.2 → 0\.65\.0/, /5 pacchetti \(2 di sicurezza\)/, /Riavvio necessario per il kernel 7\.0\.0-40/, /non si aggiornano/, /Jellyfin: aggiornamento disponibile/, /2026\.10\.1 → 2026\.10\.2/, /GIGI OS 0\.3\.0 disponibile/])
+  for (const re of [/Nuova immagine per jellyfin/, /armony-navidrome: 0\.64\.2 → 0\.65\.0/, /5 pacchetti \(2 di sicurezza\)/, /Riavvio del server necessario \(kernel 7\.0\.0-40-generic\)/, /non si aggiornano/, /Jellyfin: aggiornamento disponibile/, /2026\.10\.1 → 2026\.10\.2/, /GIGI OS 0\.3\.0 disponibile/])
     assert.ok(titles.some((t) => re.test(t)), `${re}`);
   assert.equal(updEvents().find((e) => /sicurezza/.test(e.title)).level, 'warning');
   assert.match(make().summary(), /1 immagini nuove, 1 versioni nuove, 5 pacchetti di sistema \(2 di sicurezza\), riavvio necessario, 2 app, GIGI OS 0\.3\.0/);

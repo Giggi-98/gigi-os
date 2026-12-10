@@ -55,6 +55,8 @@ export const config = {
   /** Giorni di storico delle metriche (D-027). */
   metricsDays: Math.min(Math.max(Number(env.GIGI_METRICS_DAYS ?? 30) || 30, 1), 365),
   logLevel: env.GIGI_LOG_LEVEL ?? 'warn',
+  /** Helper di sistema (D-046): cartella delle richieste (scrittura) e dello stato (sola lettura). */
+  hostHelper: { requests: env.GIGI_HOST_REQUESTS ?? '/host-helper/requests', state: env.GIGI_HOST_STATE ?? '/host-helper/state' },
   /**
    * Porta pubblica «solo webhook» (D-045): vuota = spenta. Certificato dedicato al nome pubblico (GIGI_HOOKS_HOST),
    * indirizzo da mostrare nell'editor (GIGI_HOOKS_PUBLIC_URL, es. https://nome.ddns.net:48470) e reti ammesse.

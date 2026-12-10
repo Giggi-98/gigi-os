@@ -5,6 +5,9 @@ Per aggiornare un server: `sudo ./update.sh` nella cartella di GIGI OS (vedi LEG
 
 ## [Non rilasciato]
 
+- **Aggiornamenti e riavvio dall’interfaccia:** con l’helper di sistema (`sudo sh scripts/host/install-host-helper.sh`, una volta) gli admin aggiornano i pacchetti del sistema operativo, riavviano il server (programmato e annullabile) e aggiornano GIGI OS dalla pagina Aggiornamenti, con conferma, audit, output di ogni operazione e avvisi. Striscia in cima a ogni pagina per riavvii programmati e aggiornamenti in corso; la pagina si ricollega da sola dopo il riavvio. Evento «Il server è stato riavviato».
+- Aggiornamenti del sistema operativo rilevati correttamente anche senza update-notifier: prima, se il pacchetto veniva rimosso (succede passando a Ubuntu 26.04), il conteggio restava fermo e compariva il falso avviso «apt non riesce ad aggiornare gli indici». Il riavvio necessario considera anche `/run/reboot-required` (es. dbus), non solo il kernel.
+
 - Flussi: blocco «Una sola esecuzione per chiave» (una data nuova o un annullamento sostituiscono l’attesa precedente); il webhook ha i suoi dati di prova per «Esegui»; le esecuzioni dicono quando si fermano su un’uscita non collegata. Modello Borollo con annullamento, cambio di data, avviso «in programma» e ricerca anche col titolo originale.
 - **Webhook da internet:** porta HTTPS separata che espone solo i webhook dei flussi (mai il pannello), con certificato dedicato al nome pubblico, blocco degli IP che sbagliano il token, reti ammesse e limiti; spenta di default (`GIGI_HOOKS_PORT`).
 - GitHub: la release pubblica le immagini con il proprietario in minuscolo (GHCR lo richiede) e si può riavviare a mano per un tag già pubblicato; la CI usa Trivy fissato a un commit e riporta ogni vulnerabilità come annotazione.

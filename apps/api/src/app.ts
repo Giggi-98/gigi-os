@@ -21,6 +21,7 @@ import type { Launcher } from './launcher.js';
 import type { TelegramBot } from './telegram.js';
 import type { Digest } from './digest.js';
 import type { Updates } from './updates.js';
+import type { HostHelper } from './host-helper.js';
 import { registerRoutes } from './routes.js';
 import type { Workflows } from './workflows/engine.js';
 import { Audit, COOKIE, LoginLimiter, Sessions } from './security.js';
@@ -53,6 +54,8 @@ export type Deps = {
   bot?: TelegramBot;
   digest?: Digest;
   updates?: Updates;
+  /** Helper di sistema (D-046) */
+  hostHelper?: HostHelper;
   workflows?: Workflows;
 };
 

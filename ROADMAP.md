@@ -1,6 +1,6 @@
 # Cose da fare
 
-Elenco del lavoro rimasto, aggiornato al 16 ottobre 2026. Le scelte già fatte sono in `DECISIONS.md` (D-027 … D-045).
+Elenco del lavoro rimasto, aggiornato al 10 dicembre 2026. Le scelte già fatte sono in `DECISIONS.md` (D-027 … D-046).
 
 ## 1. Traduzioni (fase C, in corso — D-035)
 
@@ -41,16 +41,19 @@ Per ogni pagina: `node scripts/dev/i18n-codemod.mjs apps/web/src/pages/<Pagina>.
 
 - [ ] App Android (Capacitor, guscio che apre GIGI OS dalla LAN, certificato reso fidato) — blocco 5 della V6
 - [ ] Launcher: riordino con trascinamento; link diretti ai titoli in Apollo (prima verificare il formato dei suoi link)
-- [ ] Aggiornamento di GIGI OS con un clic dall’interfaccia (oggi `sudo ./update.sh`, D-037); tag firmati e verifica delle immagini
+- [x] Aggiornamento di GIGI OS con un clic dall’interfaccia (helper di sistema, D-046)
+- [ ] Tag firmati e verifica delle immagini
 - [ ] Prima prova di `update.sh` su un server vero (provato solo in ambiente isolato con un `docker` finto)
 - [ ] Flussi (D-041): blocco «servizio di Home Assistant» (serve un’azione nel connettore); firma HMAC dei webhook (stile GitHub); CORS per chi chiama dal browser; trascinamento dalla tavolozza; copia/incolla di blocchi; esportazione/importazione dei flussi in JSON; ripresa di un’esecuzione dal blocco fallito
 - [ ] Borollo: collegare la wishlist vera (formato del webhook da vedere con il primo evento di prova; Borollo deve raggiungere GIGI OS dalla LAN o dalla VPN)
 - [ ] Docker Compose dell’agent: tornare al binario ufficiale quando una release è compilata con Go ≥ 1.26.9 e x/net ≥ 0.60.0 (D-044); fino ad allora aggiornare a mano versione e commit nel Dockerfile
 - [ ] Cestino: svuotamento automatico dopo N giorni e spazio occupato in evidenza (D-038)
-- [ ] Aggiornamenti: leggere `/run/reboot-required`; aggiornamento con un clic per gli stack autorizzati esplicitamente
+- [x] Aggiornamenti: leggere `/run/reboot-required`; pacchetti e riavvio dall’interfaccia (D-046)
+- [ ] Aggiornamento con un clic per gli stack autorizzati esplicitamente; aggiornamenti programmati di notte; azioni dal bot Telegram
 
 ## 5. Da guardare su questo server (Gigi-Mini-Pc)
 
-- [ ] `apt update` non riesce dal 13 ottobre 2026: `sudo apt update` per vedere quale sorgente non risponde
+- [x] ~~`apt update` non riesce dal 13 ottobre 2026~~: falso allarme, era stato rimosso update-notifier (D-046)
+- [ ] Installare l’helper di sistema (`sudo sh scripts/host/install-host-helper.sh`) e riavviare per il kernel 7.0.0-48
 - [ ] `apport.service` e `apport-autoreport.service` in errore (Sistema → Servizi; di solito innocui)
 - [ ] `armony-https` usa Caddy 2.8.4, disponibile la 2.11.7 (stack di Armony: aggiornarlo dal suo compose)
