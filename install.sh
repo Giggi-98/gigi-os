@@ -2,11 +2,13 @@
 # GIGI OS — installazione su un server Linux con Docker (D-034).
 # Rileva IP, gruppi e fuso orario, scrive .env e compose.override.yaml (senza mai sovrascrivere quelli esistenti),
 # crea chiave e certificato, propone la regola del firewall e avvia SOLO lo stack di GIGI OS.
-# Uso: sudo ./install.sh [--ip 192.168.1.20] [--yes] [--build] [--firewall|--no-firewall] [--no-start] [--dry-run]
+# Propone anche gli strumenti dell'host (D-046/D-047/D-026): helper di sistema e istantanea in sola lettura di UFW.
+# Uso: sudo ./install.sh [--ip 192.168.1.20] [--yes] [--build] [--firewall|--no-firewall] [--host-tools|--no-host-tools]
+#                        [--allow-stacks "nome1 nome2"] [--no-start] [--dry-run]
 set -eu
 cd "$(dirname "$0")"
 
-DRY=0 YES=0 BUILD=0 START=1 FIREWALL=ask IP=""
+DRY=0 YES=0 BUILD=0 START=1 FIREWALL=ask IP="" HOST_TOOLS=ask ALLOW_STACKS="" ALLOW_SET=0
 usage() {
   cat <<'EOF'
 Uso: sudo ./install.sh [opzioni]
@@ -15,6 +17,10 @@ Uso: sudo ./install.sh [opzioni]
   --build          costruisce le immagini in locale invece di scaricarle
   --firewall       aggiunge la regola UFW per la rete locale senza chiedere
   --no-firewall    non tocca il firewall
+  --host-tools     installa senza chiedere l'helper di sistema (aggiornamenti, riavvio e stack
+                   dall'interfaccia) e, se UFW è attivo, l'istantanea in sola lettura delle sue regole
+  --no-host-tools  non li installa (senza --host-tools e senza domande non vengono installati)
+  --allow-stacks L stack compose aggiornabili dall'interfaccia, es. "jellyfin qbittorrent" o "*" (con l'helper)
   --no-start       prepara la configurazione ma non avvia lo stack
   --dry-run        mostra cosa farebbe, senza scrivere né avviare nulla
 EOF
@@ -26,6 +32,9 @@ while [ $# -gt 0 ]; do
     --build) BUILD=1 ;;
     --firewall) FIREWALL=yes ;;
     --no-firewall) FIREWALL=no ;;
+    --host-tools) HOST_TOOLS=yes ;;
+    --no-host-tools) HOST_TOOLS=no ;;
+    --allow-stacks) ALLOW_STACKS="${2:-}"; ALLOW_SET=1; shift ;;
     --no-start) START=0 ;;
     --dry-run) DRY=1 ;;
     -h|--help) usage; exit 0 ;;
@@ -204,6 +213,25 @@ if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: a
   fi
 else
   info "UFW non attivo: verifica che la porta $PORT sia raggiungibile solo dalla rete locale"
+fi
+
+# ── 8b. Strumenti dell'host: helper di sistema (D-046, D-047) e istantanea UFW (D-026) ──
+# Mai installati di nascosto: servono --host-tools oppure un «sì» alla domanda. update.sh passa --no-host-tools
+# e aggiorna da sé l'helper solo dove è già installato.
+step "Strumenti dell'host"
+if [ "$HOST_TOOLS" = ask ] && ! interactive; then HOST_TOOLS=no; fi
+if [ -x /usr/local/lib/gigi-os/gigi-host-helper ] && [ "$HOST_TOOLS" != no ]; then HOST_TOOLS=yes; fi
+if ! command -v systemctl >/dev/null 2>&1; then
+  info "systemd non trovato: helper di sistema non disponibile (la pagina Aggiornamenti resta in sola lettura)"
+elif [ "$HOST_TOOLS" = yes ] || { [ "$HOST_TOOLS" = ask ] && confirm "Installare l'helper di sistema (aggiornare pacchetti, riavviare il server e aggiornare GIGI OS e gli stack autorizzati dall'interfaccia, solo per gli admin)?"; }; then
+  if [ "$ALLOW_SET" = 1 ]; then run sh scripts/host/install-host-helper.sh --allow-stacks "$ALLOW_STACKS"; else run sh scripts/host/install-host-helper.sh; fi
+  [ "$ALLOW_SET" = 1 ] || info "nessuno stack aggiornabile dall'interfaccia finché non lo autorizzi: sudo sh scripts/host/install-host-helper.sh --allow-stacks \"jellyfin qbittorrent\""
+  if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+    if [ "$DRY" = 1 ]; then info "[prova] sh scripts/host/install-ufw-snapshot.sh"
+    else sh scripts/host/install-ufw-snapshot.sh >/dev/null && info "istantanea delle regole UFW: attiva (Rete → Firewall)"; fi
+  fi
+else
+  info "non installati. Più avanti: sudo sh scripts/host/install-host-helper.sh (e scripts/host/install-ufw-snapshot.sh)"
 fi
 
 # ── 9. Immagini e avvio (solo lo stack gigi-os) ──

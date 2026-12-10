@@ -127,7 +127,7 @@ export async function listTags(f: Fetch, registry: string, repo: string): Promis
 type AgentImage = { ref: string; containers: string[]; project: string | null; workingDir: string | null; status: 'aggiornato' | 'disponibile' | 'locale' | 'errore'; error: string | null };
 type AgentHost = {
   supported: boolean;
-  packages: { upgradable: number | null; security: number; esm: number; at: number | null } | null;
+  packages: { upgradable: number | null; security: number; esm: number; at: number | null; held?: number } | null;
   apt: { lastUpdate: number | null; lastSuccess: number | null; lastUnattended: number | null; listsAt?: number | null };
   unattendedEnabled: boolean;
   kernel: { running: string; newest: string | null; rebootNeeded: boolean };
@@ -156,7 +156,14 @@ export function mergeHost(a: AgentHost, h: Pick<HelperStatus, 'installed' | 'pac
     return {
       ...a,
       apt,
-      packages: { upgradable: h.packages.length, security: h.packages.filter((p) => p.security).length, esm: a.packages?.esm ?? 0, at: h.updatedAt },
+      // Solo quelli che «Aggiorna pacchetti» installerebbe davvero; gli altri sono «in attesa»
+      packages: {
+        upgradable: h.packages.filter((p) => !p.held).length,
+        security: h.packages.filter((p) => p.security && !p.held).length,
+        esm: a.packages?.esm ?? 0,
+        at: h.updatedAt,
+        held: h.packages.filter((p) => p.held).length,
+      },
       kernel: { ...a.kernel, rebootNeeded: a.kernel.rebootNeeded || h.reboot.required },
       aptStale,
       packagesStale: false,

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AppWindow, Boxes, Check, CircleArrowUp, Copy, HardDrive, ListChecks, Power, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { GigiUpdateDialog, JobsList, RebootDialog, UpgradeDialog, useHelper, useHostAction, type HelperStatus } from '../components/HostOps';
+import { GigiUpdateDialog, JobsList, RebootDialog, StackUpdateDialog, UpgradeDialog, stackAllowed, stackBusy, useHelper, useHostAction, type HelperStatus } from '../components/HostOps';
 import { Badge, Button, Card, Empty, ErrorBox, PageHeader, Skeleton, useToast, type Tone } from '../components/ui';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -27,7 +27,7 @@ type Result = {
   imagesError: string | null;
   host: {
     supported: boolean;
-    packages: { upgradable: number | null; security: number; esm: number; at: number | null } | null;
+    packages: { upgradable: number | null; security: number; esm: number; at: number | null; held?: number } | null;
     apt: { lastUpdate: number | null; lastSuccess: number | null; lastUnattended: number | null; listsAt?: number | null };
     unattendedEnabled: boolean;
     kernel: { running: string; newest: string | null; rebootNeeded: boolean };
@@ -76,7 +76,8 @@ function CopyCmd({ cmd }: { cmd: string }) {
   );
 }
 
-function Todo({ i }: { i: Img }) {
+function Todo({ i, hs, onUpdate }: { i: Img; hs: HelperStatus | undefined; onUpdate: (project: string) => void }) {
+  const { isAdmin } = useAuth();
   if (i.status === 'locale') return <span className="text-xs text-muted">Si aggiorna ricostruendola dal suo progetto</span>;
   if (i.status === 'errore') return <span className="text-xs text-muted" title={i.error ?? undefined}>{i.error ?? 'Registry non raggiungibile'}</span>;
   if (!i.newerVersion && i.status !== 'disponibile') return <span className="text-xs text-muted">—</span>;
@@ -87,6 +88,30 @@ function Todo({ i }: { i: Img }) {
       </Link>
     );
   const cmd = i.workingDir ? `cd ${i.workingDir} && docker compose pull && docker compose up -d` : `docker pull ${i.ref}`;
+  // Nuova immagine per lo stesso tag in uno stack autorizzato: si aggiorna da qui (D-047)
+  if (i.status === 'disponibile' && i.project && stackAllowed(hs, i.project)) {
+    const busy = stackBusy(hs, i.project);
+    return (
+      <div className="space-y-1">
+        {isAdmin ? (
+          <Button size="sm" variant="primary" disabled={busy} onClick={() => onUpdate(i.project!)}>
+            <CircleArrowUp /> {busy ? 'Aggiornamento in corso…' : `Aggiorna lo stack ${i.project}`}
+          </Button>
+        ) : (
+          <span className="text-xs text-muted">Un admin può aggiornarlo da qui</span>
+        )}
+        {i.newerVersion && (
+          <p className="text-[11px] text-muted">
+            Per passare a <code className="font-mono">{i.newerVersion}</code> cambia il tag nel compose (<code className="font-mono">{i.workingDir}</code>).
+          </p>
+        )}
+      </div>
+    );
+  }
+  const allowCmd =
+    isAdmin && hs?.ready && i.project && i.project !== 'gigi-os' && i.status === 'disponibile'
+      ? `sudo sh scripts/host/install-host-helper.sh --allow-stacks "${[...(hs.stacks.all ? ['*'] : hs.stacks.names), i.project].join(' ')}"`
+      : null;
   return (
     <div className="space-y-1">
       {i.newerVersion && (
@@ -95,6 +120,13 @@ function Todo({ i }: { i: Img }) {
         </p>
       )}
       <CopyCmd cmd={cmd} />
+      {allowCmd && (
+        <details className="text-[11px] text-muted">
+          <summary className="cursor-pointer hover:text-fg">Aggiornarlo da qui con un clic</summary>
+          <p className="mt-1">Autorizza lo stack «{i.project}» sul server (una volta; vale per gli aggiornamenti dello stesso tag):</p>
+          <CopyCmd cmd={allowCmd} />
+        </details>
+      )}
     </div>
   );
 }
@@ -107,6 +139,7 @@ export function UpdatesPage() {
   const helper = useHelper();
   const hs = helper.data;
   const [dialog, setDialog] = useState<'reboot' | 'upgrade' | 'gigi' | null>(null);
+  const [stackDialog, setStackDialog] = useState<string[] | null>(null);
   const check = useMutation({
     // Con l'helper si aggiornano anche gli indici di apt (in sottofondo, pochi secondi)
     mutationFn: async () => {
@@ -124,6 +157,9 @@ export function UpdatesPage() {
   const imgs = [...(r?.images ?? [])].sort((a, b) => Number(!!b.newerVersion || b.status === 'disponibile') - Number(!!a.newerVersion || a.status === 'disponibile') || a.ref.localeCompare(b.ref));
   const toUpdate = imgs.filter((i) => i.newerVersion || i.status === 'disponibile').length;
   const h = r?.host;
+  // Stack autorizzati con almeno un'immagine nuova, per «Aggiorna tutti»
+  const updatable = [...new Set(imgs.filter((i) => i.status === 'disponibile' && i.project && stackAllowed(hs, i.project) && !stackBusy(hs, i.project)).map((i) => i.project!))];
+  const stacksFor = (projects: string[]) => projects.map((p) => ({ project: p, containers: imgs.filter((i) => i.project === p && i.status === 'disponibile').flatMap((i) => i.containers) }));
   const gigiNew = !!r && newer(r.gigi.latest, r.gigi.version);
 
   return (
@@ -152,6 +188,14 @@ export function UpdatesPage() {
             title="Container"
             icon={<Boxes />}
             subtitle={r.images ? (toUpdate ? `${toUpdate} da aggiornare su ${imgs.length} immagini` : `Tutte le ${imgs.length} immagini verificabili sono aggiornate`) : undefined}
+            actions={
+              isAdmin &&
+              updatable.length > 1 && (
+                <Button size="sm" variant="primary" onClick={() => setStackDialog(updatable)}>
+                  <CircleArrowUp /> Aggiorna tutti ({updatable.length})
+                </Button>
+              )
+            }
             className="xl:col-span-3"
             bodyClassName="!px-0"
           >
@@ -185,7 +229,7 @@ export function UpdatesPage() {
                             {i.versionError && <div className="mt-1 text-[11px] text-muted" title={i.versionError}>versioni non controllate</div>}
                           </td>
                           <td className="max-w-[420px] px-4 py-2.5">
-                            <Todo i={i} />
+                            <Todo i={i} hs={hs} onUpdate={(p) => setStackDialog([p])} />
                           </td>
                         </tr>
                       );
@@ -207,7 +251,7 @@ export function UpdatesPage() {
               isAdmin &&
               hs?.ready && (
                 <div className="flex gap-2">
-                  <Button size="sm" variant="primary" disabled={!hs.packages?.length || hs.jobs.some((j) => j.action === 'apt-upgrade' && (j.state === 'in coda' || j.state === 'in corso'))} onClick={() => setDialog('upgrade')}>
+                  <Button size="sm" variant="primary" disabled={!hs.packages?.some((p) => !p.held) || hs.jobs.some((j) => j.action === 'apt-upgrade' && (j.state === 'in coda' || j.state === 'in corso'))} onClick={() => setDialog('upgrade')}>
                     <CircleArrowUp /> Aggiorna pacchetti
                   </Button>
                   <Button size="sm" variant={hs.reboot.required || h?.kernel.rebootNeeded ? 'danger' : 'secondary'} disabled={!!hs.reboot.scheduled} onClick={() => setDialog('reboot')}>
@@ -280,6 +324,11 @@ export function UpdatesPage() {
                     <CopyCmd cmd="sudo ./update.sh" />
                   </div>
                 )}
+                {!gigiNew && r.gigi.latest && !r.gigi.error && (
+                  <div className="mt-0.5 text-[11px] text-muted">
+                    È l’ultima versione pubblicata ({r.gigi.latest}, controllo {ago(r.checkedAt)}). «Aggiorna GIGI OS» compare quando ne esce una nuova{isAdmin ? ': «Controlla ora» la cerca subito' : ''}.
+                  </div>
+                )}
                 {r.gigi.source && !r.gigi.error && !r.gigi.latest && <div className="mt-0.5 text-[11px] text-muted">Nessuna versione pubblicata su {r.gigi.source}</div>}
                 {!r.gigi.source && <div className="mt-0.5 text-[11px] text-muted">Controllo delle release non configurato (GIGI_RELEASE_REPO)</div>}
                 {r.gigi.error && <div className="mt-0.5 text-[11px] text-muted">{r.gigi.error}</div>}
@@ -294,6 +343,7 @@ export function UpdatesPage() {
           )}
         </div>
       )}
+      <StackUpdateDialog open={!!stackDialog} onClose={() => setStackDialog(null)} stacks={stacksFor(stackDialog ?? [])} />
       <RebootDialog open={dialog === 'reboot'} onClose={() => setDialog(null)} status={hs} />
       <UpgradeDialog open={dialog === 'upgrade'} onClose={() => setDialog(null)} status={hs} />
       {r && r.gigi.latest && <GigiUpdateDialog open={dialog === 'gigi'} onClose={() => setDialog(null)} from={r.gigi.version} to={r.gigi.latest} />}
@@ -332,6 +382,16 @@ function Packages({ h, hs }: { h: Host; hs: HelperStatus | undefined }) {
       ) : (
         <Badge tone="ok">aggiornati</Badge>
       )}
+      {h.packages.held ? (
+        <span className="ml-2 text-xs text-muted" title="Ubuntu rilascia alcuni aggiornamenti a scaglioni: apt li installa quando arriva il turno di questo server">
+          +{h.packages.held} in attesa (rilascio graduale)
+          {!h.packages.upgradable && pkgs && (
+            <button type="button" className="ml-2 text-accent hover:underline" onClick={() => setOpen(!open)} aria-expanded={open}>
+              {open ? 'Nascondi' : 'Elenco'}
+            </button>
+          )}
+        </span>
+      ) : null}
       {h.packages.esm ? <span className="ml-2 text-xs text-muted">+{h.packages.esm} con Ubuntu Pro (ESM)</span> : null}
       {h.packages.at && <div className="mt-0.5 text-[11px] text-muted">dati del {dateTime(h.packages.at)}</div>}
       {open && pkgs && (
@@ -340,6 +400,7 @@ function Packages({ h, hs }: { h: Host; hs: HelperStatus | undefined }) {
             <li key={p.name} className="flex gap-2 border-b border-line/60 px-2 py-1 last:border-0">
               <span className="font-mono">{p.name}</span>
               <span className="min-w-0 flex-1 truncate text-right font-mono text-muted">{p.version}</span>
+              {p.held && <Badge>in attesa</Badge>}
               {p.security && <Badge tone="warn">sicurezza</Badge>}
             </li>
           ))}

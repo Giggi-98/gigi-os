@@ -9,12 +9,13 @@ import { useAuth } from '../lib/auth';
 import { dateTime } from '../lib/format';
 import { Badge, Button, Dialog, Input, Select, cx, useToast, type Tone } from './ui';
 
-export type Pkg = { name: string; version: string; from: string | null; suites: string[]; security: boolean; docker: boolean; kernel: boolean };
-export type Job = { id: string; action: string; label: string; state: 'in coda' | 'in corso' | 'completata' | 'errore'; requestedAt: number; started: number | null; ended: number | null; exit: number | null };
+export type Pkg = { name: string; version: string; from: string | null; suites: string[]; security: boolean; docker: boolean; kernel: boolean; held: boolean };
+export type Job = { id: string; action: string; arg: string | null; label: string; state: 'in coda' | 'in corso' | 'completata' | 'errore'; requestedAt: number; started: number | null; ended: number | null; exit: number | null };
 export type HelperStatus = {
   installed: boolean;
   ready: boolean;
   helperVersion: number | null;
+  stacks: { all: boolean; names: string[] };
   updatedAt: number | null;
   reboot: { required: boolean; pkgs: string[]; scheduled: { mode: string; at: number } | null };
   aptListsAt: number | null;
@@ -22,9 +23,13 @@ export type HelperStatus = {
   packages: Pkg[] | null;
   jobs: Job[];
 };
-export type HostAction = 'apt-check' | 'apt-upgrade' | 'reboot' | 'reboot-cancel' | 'gigi-update';
+export type HostAction = 'apt-check' | 'apt-upgrade' | 'reboot' | 'reboot-cancel' | 'gigi-update' | 'stack-update';
 
-const active = (j: Job) => j.state === 'in coda' || j.state === 'in corso';
+export const active = (j: Job) => j.state === 'in coda' || j.state === 'in corso';
+/** Lo stack si può aggiornare dall'interfaccia (autorizzato nella configurazione di root dell'helper, D-047). */
+export const stackAllowed = (s: HelperStatus | undefined, project: string | null) =>
+  !!s?.ready && !!project && project !== 'gigi-os' && (s.helperVersion ?? 0) >= 2 && (s.stacks.all || s.stacks.names.includes(project));
+export const stackBusy = (s: HelperStatus | undefined, project: string) => !!s?.jobs.some((j) => j.action === 'stack-update' && j.arg === project && active(j));
 
 /** Stato dell'helper: più frequente mentre c'è un'operazione in corso o un riavvio programmato. */
 export function useHelper() {
@@ -40,7 +45,7 @@ export function useHostAction(onDone?: (a: HostAction) => void) {
   const qc = useQueryClient();
   const toast = useToast();
   return useMutation({
-    mutationFn: (b: { action: HostAction; delayMinutes?: number; confirm?: string }) => api<Job>('/host/helper/actions', { method: 'POST', body: b }),
+    mutationFn: (b: { action: HostAction; delayMinutes?: number; project?: string; confirm?: string }) => api<Job>('/host/helper/actions', { method: 'POST', body: b }),
     onSuccess: (j, b) => {
       toast('ok', `${j.label}: richiesta inviata`);
       void qc.invalidateQueries({ queryKey: ['host-helper'] });
@@ -167,7 +172,8 @@ export function UpgradeDialog({ open, onClose, status }: { open: boolean; onClos
   useEffect(() => {
     if (open) setWord('');
   }, [open]);
-  const pkgs = status?.packages ?? [];
+  const pkgs = (status?.packages ?? []).filter((p) => !p.held);
+  const held = (status?.packages ?? []).filter((p) => p.held);
   const docker = pkgs.filter((p) => p.docker);
   const kernel = pkgs.some((p) => p.kernel);
   const sec = pkgs.filter((p) => p.security).length;
@@ -198,7 +204,11 @@ export function UpgradeDialog({ open, onClose, status }: { open: boolean; onClos
           <li>I file di configurazione modificati a mano restano quelli attuali.</li>
           <li>I servizi non vengono riavviati a sorpresa: se serve, la pagina proporrà di riavviare il server{kernel ? ' (c’è un kernel nuovo, quindi servirà)' : ''}.</li>
           <li>Dura da pochi secondi a qualche minuto; l’avanzamento è in «Operazioni».</li>
-          <li>Ubuntu distribuisce alcuni aggiornamenti a scaglioni: questi possono restare in attesa per qualche giorno.</li>
+          {held.length > 0 && (
+            <li>
+              {held.length} {held.length === 1 ? 'pacchetto resta' : 'pacchetti restano'} in attesa (Ubuntu li rilascia a scaglioni, oppure sono bloccati): {held.map((p) => p.name).join(', ')}.
+            </li>
+          )}
         </ul>
         <div className="max-h-56 overflow-y-auto rounded-lg border border-line">
           <table className="w-full text-left text-xs">
@@ -248,6 +258,62 @@ export function GigiUpdateDialog({ open, onClose, from, to }: { open: boolean; o
         <li>Gli altri container non vengono toccati.</li>
       </ul>
       <ConfirmWord word="AGGIORNA" value={word} onChange={setWord} />
+    </Dialog>
+  );
+}
+
+/** Aggiornamento di uno o più stack compose: download delle immagini e ricreazione dei soli servizi cambiati. */
+export function StackUpdateDialog({ open, onClose, stacks }: { open: boolean; onClose: () => void; stacks: { project: string; containers: string[] }[] }) {
+  const [word, setWord] = useState('');
+  const [busy, setBusy] = useState(false);
+  const qc = useQueryClient();
+  const toast = useToast();
+  useEffect(() => {
+    if (open) setWord('');
+  }, [open]);
+  const go = async () => {
+    setBusy(true);
+    let ok = 0;
+    for (const s of stacks) {
+      try {
+        await api('/host/helper/actions', { method: 'POST', body: { action: 'stack-update', project: s.project, confirm: word } });
+        ok++;
+      } catch (e) {
+        toast('err', `${s.project}: ${(e as Error).message}`);
+      }
+    }
+    setBusy(false);
+    if (ok) toast('ok', ok === 1 ? 'Aggiornamento richiesto' : `${ok} aggiornamenti richiesti`);
+    void qc.invalidateQueries({ queryKey: ['host-helper'] });
+    onClose();
+  };
+  const names = stacks.flatMap((s) => s.containers);
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={stacks.length === 1 ? `Aggiorna lo stack ${stacks[0].project}` : `Aggiorna ${stacks.length} stack`}
+      description="Come «docker compose pull» seguito da «docker compose up -d» dei soli servizi con un’immagine nuova."
+      footer={
+        <>
+          <Button onClick={onClose}>Annulla</Button>
+          <Button variant="primary" disabled={word !== 'AGGIORNA' || !stacks.length} loading={busy} onClick={() => void go()}>
+            Aggiorna
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3 text-[13px]">
+        <ul className="list-disc space-y-1 pl-5 text-fg-2">
+          <li>
+            I container con un’immagine nuova (<span className="font-mono text-xs">{names.join(', ')}</span>) vengono ricreati: restano fermi per qualche secondo, con gli stessi volumi e le stesse impostazioni del compose.
+          </li>
+          <li>Se nel frattempo hai modificato il compose di questi servizi senza applicarlo, le modifiche entrano in vigore ora.</li>
+          <li>Le immagini precedenti restano sul disco finché non le elimini da Docker → Pulizia.</li>
+          {stacks.length > 1 && <li>Gli stack si aggiornano uno alla volta; l’avanzamento è in «Operazioni».</li>}
+        </ul>
+        <ConfirmWord word="AGGIORNA" value={word} onChange={setWord} />
+      </div>
     </Dialog>
   );
 }

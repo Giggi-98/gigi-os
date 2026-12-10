@@ -723,7 +723,7 @@ export async function registerRoutes(app: FastifyInstance, d: Deps) {
           y: z.number().int().min(0).max(500),
           w: z.number().int().min(1).max(48),
           h: z.number().int().min(1).max(40),
-          options: z.record(z.union([z.string().max(200), z.number(), z.boolean()])).optional(),
+          options: z.record(z.string(), z.union([z.string().max(200), z.number(), z.boolean()])).optional(),
         }),
       )
       .max(40),

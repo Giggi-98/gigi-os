@@ -18,7 +18,7 @@ const graphSchema = z.object({
         id: z.string().max(40),
         type: z.string().max(60),
         name: z.string().max(60),
-        config: z.record(z.unknown()).default({}),
+        config: z.record(z.string(), z.unknown()).default({}),
         position: z.object({ x: z.number(), y: z.number() }),
       }),
     )
@@ -234,7 +234,7 @@ export function registerWorkflows(app: FastifyInstance, wf: Workflows, audit: Au
     '/api/v1/workflows/:id/run',
     admin,
     wrap((req) => {
-      const b = z.object({ nodeId: z.string().max(40).optional(), data: z.record(z.unknown()).optional() }).parse(req.body ?? {});
+      const b = z.object({ nodeId: z.string().max(40).optional(), data: z.record(z.string(), z.unknown()).optional() }).parse(req.body ?? {});
       const runId = wf.manual(idOf(req), b.nodeId, b.data);
       audit.log(req, 'workflow.run', 'ok', wf.get(idOf(req)).name);
       return { runId };

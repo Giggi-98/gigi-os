@@ -53,8 +53,8 @@ const channelSchema = z.object({
   type: z.enum(['homeassistant', 'ntfy', 'telegram', 'webhook']),
   name: z.string().trim().min(1).max(60),
   enabled: z.boolean().optional(),
-  config: z.record(z.string().max(500)).default({}),
-  secret: z.record(z.string().max(500)).optional(),
+  config: z.record(z.string(), z.string().max(500)).default({}),
+  secret: z.record(z.string(), z.string().max(500)).optional(),
 });
 const ruleSchema = z.object({
   name: z.string().trim().min(1).max(80),

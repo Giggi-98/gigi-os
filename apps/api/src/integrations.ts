@@ -32,8 +32,8 @@ export const integrationInput = z.object({
   name: z.string().trim().min(1).max(60),
   baseUrl: z.string().trim().min(1).max(300),
   auth: z.string().min(1).max(40),
-  secret: z.record(z.string().max(2000)).optional(),
-  config: z.record(z.string().max(300)).optional(),
+  secret: z.record(z.string(), z.string().max(2000)).optional(),
+  config: z.record(z.string(), z.string().max(300)).optional(),
   enabled: z.boolean().optional(),
 });
 export type IntegrationInput = z.infer<typeof integrationInput>;

@@ -157,7 +157,7 @@ back_code() {
 
 # Chiavi nuove del .env e file di configurazione (mai sovrascritti) con l'installer della nuova versione
 step "Configurazione"
-if ! sh ./install.sh --yes --no-firewall --no-start >/dev/null; then
+if ! sh ./install.sh --yes --no-firewall --no-host-tools --no-start >/dev/null; then
   back_code
   die "install.sh della nuova versione non è riuscito: niente è stato riavviato"
 fi
@@ -194,6 +194,11 @@ healthy() {
 }
 step "Avvio di GIGI OS $NEW"
 if docker compose up -d >/dev/null 2>&1 && healthy; then
+  # Helper di sistema (D-046) già installato: si aggiorna con la versione nuova (la configurazione resta)
+  if [ -x /usr/local/lib/gigi-os/gigi-host-helper ] && [ -f scripts/host/install-host-helper.sh ]; then
+    step "Helper di sistema"
+    if sh scripts/host/install-host-helper.sh >/dev/null 2>&1; then info "aggiornato"; else warn "non aggiornato: sudo sh scripts/host/install-host-helper.sh"; fi
+  fi
   printf '\n✔ GIGI OS ora è alla versione %s\n' "$NEW"
   info "Copia dei dati di prima: $SAVE (si può cancellare dopo qualche giorno)"
   [ "$CUR" = "$NEW" ] || info "Le immagini $CUR restano per un eventuale ritorno: docker image ls '*gigi-os*'"

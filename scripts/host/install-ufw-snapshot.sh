@@ -1,12 +1,12 @@
 #!/bin/sh
 # Installa (o rimuove con --uninstall) un timer systemd che ogni 5 minuti salva l'output di
-# `ufw status verbose` in /opt/gigi-os/data/host/ufw-status.txt (0644), letto da GIGI OS → Rete → Firewall.
+# `ufw status verbose` in <cartella di GIGI OS>/data/host/ufw-status.txt (0644), letto da GIGI OS → Rete → Firewall.
 # Solo lettura: il timer non modifica alcuna regola. GIGI OS non ottiene privilegi aggiuntivi (D-026).
 # Uso: sudo sh scripts/host/install-ufw-snapshot.sh [--uninstall]
 set -eu
 
 UNIT=gigi-ufw-snapshot
-DIR=/opt/gigi-os/data/host
+DIR="$(cd "$(dirname "$0")/../.." && pwd)/data/host"
 
 [ "$(id -u)" -eq 0 ] || { echo "Esegui con sudo" >&2; exit 1; }
 

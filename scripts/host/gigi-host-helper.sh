@@ -1,5 +1,5 @@
 #!/bin/sh
-# GIGI OS — helper di sistema (D-046). Gira come root sull'host, avviato SOLO da systemd:
+# GIGI OS — helper di sistema (D-046, D-047). Gira come root sull'host, avviato SOLO da systemd:
 #   gigi-host-helper.path    → c'è una richiesta in REQ_DIR → «run»
 #   gigi-host-helper-refresh → ogni ora e all'avvio        → «refresh»
 # GIGI OS può solo depositare richieste: un file per richiesta, con dentro il nome di un'azione dell'elenco
@@ -15,7 +15,9 @@ export PATH LC_ALL=C DEBIAN_FRONTEND=noninteractive
 REQ_DIR="@REQ_DIR@"
 STATE_DIR="@STATE_DIR@"
 GIGI_DIR="@GIGI_DIR@"
-HELPER_VERSION=1
+# Configurazione di root: quali stack compose si possono aggiornare dall'interfaccia (D-047)
+CONF="@CONF@"
+HELPER_VERSION=3
 KEEP_JOBS=20
 JOBS="$STATE_DIR/jobs"
 ID_RE='^[0-9]{13}-[0-9a-f]{8}$'
@@ -29,7 +31,22 @@ flock 8
 
 kv() { printf '%s=%s\n' "$1" "$2"; }
 # Solo caratteri innocui nei valori scritti nello stato
-clean() { tr -c 'A-Za-z0-9.+:~_ -' '_' | cut -c1-2000; }
+clean() { tr -d '\n' | tr -c 'A-Za-z0-9.+:~_ -' '_' | cut -c1-2000; }
+NAME_RE='^[a-z0-9][a-z0-9_-]{0,62}$'
+
+# Stack autorizzati: STACK_UPDATE_ALLOW="nome1 nome2" (oppure "*") nel file di configurazione; vuoto = nessuno
+stacks_allowed() {
+  [ -f "$CONF" ] || return 0
+  sed -n 's/^STACK_UPDATE_ALLOW=//p' "$CONF" | tail -n 1 | tr -d "\"'" | tr -c 'a-z0-9_ *-' ' ' | sed 's/^ *//; s/ *$//'
+}
+stack_allowed() { # stack_allowed NOME
+  [ "$1" != gigi-os ] || return 1
+  for a in $(stacks_allowed | tr '*' '@'); do
+    [ "$a" = @ ] && return 0
+    [ "$a" = "$1" ] && return 0
+  done
+  return 1
+}
 
 write_status() {
   tmp="$STATE_DIR/.status.tmp"
@@ -51,6 +68,15 @@ write_status() {
     mv -f "$STATE_DIR/.upgradable.tmp" "$STATE_DIR/upgradable.txt"
     upg_ok=1
   fi
+  # Cosa installerebbe davvero «Aggiorna pacchetti»: Ubuntu rilascia alcuni aggiornamenti a scaglioni (phased) e apt li
+  # trattiene; senza questa simulazione resterebbero in elenco anche dopo l'aggiornamento
+  sim_ok=0
+  if command -v apt-get >/dev/null 2>&1 && apt-get -s -o Debug::NoLocking=1 upgrade --with-new-pkgs 2>/dev/null >"$STATE_DIR/.sim.tmp"; then
+    sed -n 's/^Inst \([^ :]*\).*/\1/p' "$STATE_DIR/.sim.tmp" >"$STATE_DIR/.installable.tmp"
+    mv -f "$STATE_DIR/.installable.tmp" "$STATE_DIR/installable.txt"
+    sim_ok=1
+  fi
+  rm -f "$STATE_DIR/.sim.tmp"
   dpkg_busy=0
   if command -v fuser >/dev/null 2>&1 && fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1; then dpkg_busy=1; fi
   {
@@ -62,8 +88,10 @@ write_status() {
     kv reboot_scheduled_usec "$sched_usec"
     kv apt_lists_at "$lists"
     kv apt_available "$upg_ok"
+    kv apt_simulated "$sim_ok"
     kv dpkg_busy "$dpkg_busy"
     kv boot_id "$(cat /proc/sys/kernel/random/boot_id 2>/dev/null | clean)"
+    kv stacks_allowed "$(stacks_allowed | clean)"
   } >"$tmp"
   mv -f "$tmp" "$STATE_DIR/status"
 }
@@ -72,12 +100,57 @@ write_status() {
 job_state() { # job_state ID AZIONE STATO [CODICE]
   {
     kv action "$2"
+    kv arg "${ARG:-}"
     kv state "$3"
     kv started "${STARTED:-$(date +%s)}"
     [ "$3" = running ] || kv ended "$(date +%s)"
     kv exit "${4:-}"
   } >"$JOBS/$1.state.tmp"
   mv -f "$JOBS/$1.state.tmp" "$JOBS/$1.state"
+}
+
+# Aggiorna le immagini di uno stack compose autorizzato e ricrea SOLO i servizi in esecuzione la cui immagine è cambiata.
+# Cartella e file compose si ricavano dalle etichette dei container (come li ha avviati docker compose), non dalla richiesta.
+stack_update() { # stack_update PROGETTO
+  p="$1"
+  if [ "$p" = gigi-os ]; then echo "GIGI OS si aggiorna con «Aggiorna GIGI OS»"; return 2; fi
+  stack_allowed "$p" || { echo "Lo stack «$p» non è autorizzato: aggiungilo a STACK_UPDATE_ALLOW in $CONF"; return 3; }
+  first="$(docker ps -a -q --filter "label=com.docker.compose.project=$p" | head -n 1)"
+  [ -n "$first" ] || { echo "Nessun container dello stack «$p»"; return 4; }
+  wd="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$first")"
+  files="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$first")"
+  PATH_RE='^/[A-Za-z0-9._/-]+$'
+  printf '%s' "$wd" | grep -Eq "$PATH_RE" && [ -d "$wd" ] || { echo "Cartella dello stack non valida o sparita: $wd"; return 4; }
+  set -- -p "$p" --project-directory "$wd"
+  for f in $(printf '%s' "$files" | tr ',' ' '); do
+    printf '%s' "$f" | grep -Eq "$PATH_RE" && [ -f "$f" ] || { echo "File compose non valido o sparito: $f"; return 4; }
+    set -- "$@" -f "$f"
+  done
+  echo "Stack $p (cartella $wd)"
+  echo "▸ Download delle immagini"
+  docker compose "$@" pull --ignore-buildable || { echo "Download non riuscito: nessun container è stato toccato"; return 5; }
+  echo "▸ Confronto con i container in esecuzione"
+  svcs=""
+  for id in $(docker ps -q --filter "label=com.docker.compose.project=$p"); do
+    svc="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$id")"
+    ref="$(docker inspect -f '{{.Config.Image}}' "$id")"
+    cur="$(docker inspect -f '{{.Image}}' "$id")"
+    new="$(docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null || true)"
+    printf '%s' "$svc" | grep -Eq '^[A-Za-z0-9._-]+$' || continue
+    if [ -n "$new" ] && [ "$new" != "$cur" ]; then
+      echo "  $svc: $ref, immagine nuova (prima ${cur#sha256:} → ${new#sha256:})"
+      svcs="$svcs $svc"
+    else
+      echo "  $svc: invariato"
+    fi
+  done
+  if [ -z "$svcs" ]; then echo "Nessuna immagine nuova: nessun container riavviato"; return 0; fi
+  echo "▸ Ricreazione di:$svcs"
+  # shellcheck disable=SC2086
+  docker compose "$@" up -d --no-build --no-deps $svcs || return 6
+  sleep 10
+  docker compose "$@" ps
+  echo "Le immagini precedenti restano sul disco (Docker → Pulizia) finché non le elimini."
 }
 
 APT_OPTS="-o DPkg::Lock::Timeout=900 -o Dpkg::Use-Pty=0"
@@ -109,6 +182,7 @@ run_action() { # run_action AZIONE ARG — l'output va nel log dell'operazione
       [ -f "$GIGI_DIR/update.sh" ] || { echo "update.sh non trovato in $GIGI_DIR"; return 1; }
       sh "$GIGI_DIR/update.sh" --yes
       ;;
+    stack-update) stack_update "$2" ;;
     refresh) echo "Stato aggiornato" ;;
     *) echo "Azione non consentita"; return 2 ;;
   esac
@@ -130,10 +204,13 @@ process() { # process FILE
   case "$action" in
     apt-check|apt-upgrade|reboot-cancel|gigi-update|refresh) [ -z "$arg" ] || action=invalid ;;
     reboot) printf '%s' "$arg" | grep -Eq '^[0-9]{1,4}$' && [ "$arg" -ge 1 ] && [ "$arg" -le 1440 ] || action=invalid ;;
+    stack-update) printf '%s' "$arg" | grep -Eq "$NAME_RE" || action=invalid ;;
     *) action=invalid ;;
   esac
   [ -e "$JOBS/$name.state" ] && return # già eseguita (mai due volte la stessa richiesta)
   STARTED="$(date +%s)"
+  ARG="$arg"
+  [ "$action" != invalid ] || ARG=""
   if [ "$action" = invalid ]; then
     echo "Richiesta rifiutata: non è un'azione consentita" >"$JOBS/$name.log"
     job_state "$name" invalid error 2

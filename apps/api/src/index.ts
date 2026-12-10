@@ -67,10 +67,15 @@ async function main() {
   metrics.start((m, e) => log('warn', m, e ?? {}));
   const media = new MediaBridge(new AgentClient(config.mediaSocket, 'Motore media'), agent, integrations, events, new AgentClient(config.filesSocket, 'File manager'));
   const warn = (m: string, e?: object) => log('warn', m, e ?? {});
-  const hostHelper = new HostHelper(db, events, config.hostHelper);
-  hostHelper.start(warn);
+  // Dopo un aggiornamento (pacchetti o stack) il rilevamento si ripete subito, così la pagina non mostra dati vecchi
+  const hostHelper = new HostHelper(db, events, config.hostHelper, {
+    onJobDone: (j) => {
+      if (['apt-check', 'apt-upgrade', 'stack-update'].includes(j.action)) void updates.check().catch((e) => warn('controllo aggiornamenti non riuscito', { err: (e as Error).message }));
+    },
+  });
   const updates = new Updates(db, agent, integrations, events, { version: config.version, releaseRepo: config.releaseRepo, stackRoots: config.stackRoots, hostHelper });
   updates.start(warn);
+  hostHelper.start(warn);
   const digest = new Digest(db, automations, metrics, agent, integrations, media, undefined, updates);
   digest.start(warn);
   // Flussi (D-041): i blocchi usano gli stessi servizi dell'interfaccia, con le stesse protezioni

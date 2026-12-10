@@ -5,6 +5,18 @@ Per aggiornare un server: `sudo ./update.sh` nella cartella di GIGI OS (vedi LEG
 
 ## [Non rilasciato]
 
+## [0.5.0] — 2026-12-10
+
+Aggiornamento da 0.4.0: `sudo ./update.sh` (o «Aggiorna GIGI OS» dalla pagina Aggiornamenti): reinstalla da solo l’helper di sistema. Nessuna migrazione del database.
+
+- **Aggiornamento degli stack Docker dall’interfaccia:** per gli stack compose autorizzati sul server (`sudo sh scripts/host/install-host-helper.sh --allow-stacks "jellyfin qbittorrent"`), «Aggiorna lo stack» o «Aggiorna tutti» scaricano le immagini nuove e ricreano solo i container la cui immagine è cambiata. Nessuno stack è autorizzato finché non lo decidi tu.
+- `update.sh` aggiorna anche l’helper di sistema; l’installer dell’helper non resta più in attesa (poteva bloccarsi se lanciato da «Aggiorna GIGI OS»).
+- Sicurezza: zod 4.6.7, react-router 7.18.7, fastify 5.12.8, fast-xml-parser 5.12.1, glob e minimatch aggiornati (`npm audit`: nessuna vulnerabilità).
+- **L’installer propone gli strumenti dell’host:** `install.sh` chiede se installare l’helper di sistema e l’istantanea delle regole UFW (`--host-tools`, `--allow-stacks`); `update.sh` non li installa mai di nascosto e aggiorna l’helper solo dove c’è già.
+- Pacchetti **in attesa** (Ubuntu li rilascia a scaglioni): l’helper simula `apt upgrade` e la pagina conta solo quelli che verrebbero installati davvero; gli altri compaiono come «in attesa» e «Aggiorna pacchetti» non li ripropone più a vuoto.
+- La riga GIGI OS dice sempre se sei all’ultima versione pubblicata e quando comparirà «Aggiorna GIGI OS».
+- Corretto: l’istantanea UFW usava sempre `/opt/gigi-os` anche con GIGI OS installato in un’altra cartella; nello stato dell’helper il boot id terminava con un carattere in più.
+
 ## [0.4.0] — 2026-12-10
 
 Aggiornamento da 0.3.x: `sudo ./update.sh`. Poi, per aggiornare e riavviare dall’interfaccia, una volta sola: `sudo sh scripts/host/install-host-helper.sh` (vedi LEGGIMI.md → Helper di sistema). Nessuna migrazione del database.
